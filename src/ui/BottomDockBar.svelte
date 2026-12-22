@@ -368,6 +368,7 @@
     color: rgba(230, 238, 255, 0.82);
     font-size: 13px;
     font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
     transition: all 220ms var(--m3-easing-standard);
   }
@@ -426,27 +427,33 @@
   .slider-group {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    width: clamp(120px, 16vw, 220px);
+    gap: 6px;
+    width: clamp(138px, 14vw, 210px);
+    flex-shrink: 0;
   }
 
   .slider-meta {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
+    gap: 8px;
     font-size: 11px;
+    line-height: 1.1;
+    white-space: nowrap;
   }
 
   .clock-readout {
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: 700;
     color: #ffffff;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
   }
 
   .train-count {
     font-size: 10.5px;
     color: #9dc1ff;
+    white-space: nowrap;
   }
 
   .time-slider {
@@ -475,6 +482,7 @@
     font-weight: 600;
     padding: 4px 6px;
     border-radius: 6px;
+    white-space: nowrap;
     cursor: pointer;
     transition: all 180ms var(--m3-easing-standard);
   }
@@ -494,13 +502,14 @@
 
   .dock-btn {
     height: 36px;
-    padding: 0 11px;
+    padding: 0 10px;
     border-radius: 10px;
     border: 1px solid rgba(255, 255, 255, 0.14);
     background: rgba(255, 255, 255, 0.08);
     color: #eef3ff;
     font-size: 12.5px;
     font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
     transition: all 180ms var(--m3-easing-standard);
   }
@@ -537,10 +546,13 @@
     display: none;
   }
 
-  @media (max-width: 1160px) {
+  @media (max-width: 1380px) {
     .brand-meta {
       display: none;
     }
+  }
+
+  @media (max-width: 1120px) {
     .speed-group {
       display: none;
     }

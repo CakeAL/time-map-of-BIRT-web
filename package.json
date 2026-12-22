@@ -10,7 +10,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "build:network": "tsx scripts/build-network.ts",
     "build:timetables": "tsx scripts/build-timetables.ts",
-    "build:data": "pnpm build:network && pnpm build:timetables",
+    "build:svg": "tsx scripts/build-svg-layers.ts",
+    "build:data": "pnpm build:network && pnpm build:timetables && pnpm build:svg",
     "test": "vitest run",
     "test:watch": "vitest"
   },

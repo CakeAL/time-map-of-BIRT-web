@@ -31,9 +31,16 @@ export interface StationInfo {
   symbolType: StationSymbolType;
   lines: string[];
   label: {
+    x: number;
+    y: number;
     dx: number;
     dy: number;
+    size: number;
+    color: string;
     vertical: boolean;
+    enX?: number;
+    enY?: number;
+    enSize?: number;
   };
 }
 
@@ -68,6 +75,14 @@ export interface VirtualLink {
   walkSec: number;
 }
 
+export interface LineBadgeInfo {
+  x: number;
+  y: number;
+  text: string;
+  bgColor: string;
+  textColor: string;
+}
+
 export interface NetworkData {
   version: string;
   bounds: {
@@ -79,6 +94,7 @@ export interface NetworkData {
   edges: TrackEdge[];
   transfers: TransferRule[];
   virtualLinks: VirtualLink[];
+  lineBadges?: LineBadgeInfo[];
 }
 
 export interface EdgeRuntimeGeom {

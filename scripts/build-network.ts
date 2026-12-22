@@ -435,12 +435,17 @@ function main() {
     text: string;
     lx: number;
     ly: number;
+    size: number;
+    color: string;
     vertical: boolean;
     mx: number;
     my: number;
     kind: 'metro_normal' | 'metro_transfer' | 'suburban';
     dist: number;
     enText?: string;
+    enX?: number;
+    enY?: number;
+    enSize?: number;
   }>>();
 
   const candidatePairs: Array<{
@@ -469,14 +474,18 @@ function main() {
     const lbl = zhLabels[pair.lblIdx];
     const mk = ai.stationMarkers[pair.mkIdx];
 
-    // Find closest English subtitle near this Chinese label
-    let bestEn: string | undefined;
-    let bestEnD = 26;
+    // Find closest English subtitle near this Chinese label (preferring right below it)
+    let bestEn: (typeof enLabels)[number] | undefined;
+    let bestEnScore = 32;
     for (const en of enLabels) {
-      const d = Math.hypot(en.x - lbl.x, en.y - lbl.y);
-      if (d < bestEnD) {
-        bestEnD = d;
-        bestEn = en.text;
+      const dx = Math.abs(en.x - lbl.x);
+      const dy = en.y - lbl.y;
+      if (dy >= -4 && dy <= 16 && dx < 28) {
+        const sc = Math.hypot(dx * 0.8, Math.abs(dy - 5));
+        if (sc < bestEnScore) {
+          bestEnScore = sc;
+          bestEn = en;
+        }
       }
     }
 
@@ -486,12 +495,17 @@ function main() {
       text: lbl.text,
       lx: lbl.x,
       ly: lbl.y,
+      size: lbl.size,
+      color: lbl.color,
       vertical: lbl.vertical,
       mx: mk.x,
       my: mk.y,
       kind: mk.kind,
       dist: pair.dist,
-      enText: bestEn,
+      enText: bestEn?.text,
+      enX: bestEn?.x,
+      enY: bestEn?.y,
+      enSize: bestEn?.size,
     });
     labelByName.set(norm, list);
   }
@@ -525,7 +539,18 @@ function main() {
       | 'metro_long_transfer'
       | 'suburban_station';
     lines: string[];
-    label: { dx: number; dy: number; vertical: boolean };
+    label: {
+      x: number;
+      y: number;
+      dx: number;
+      dy: number;
+      size: number;
+      color: string;
+      vertical: boolean;
+      enX?: number;
+      enY?: number;
+      enSize?: number;
+    };
   }
 
   const stationByName = new Map<string, OutputStation>();
@@ -612,9 +637,16 @@ function main() {
           symbolType,
           lines: [],
           label: {
+            x: hit.lx,
+            y: hit.ly,
             dx: +(hit.lx - hit.mx).toFixed(1),
             dy: +(hit.ly - hit.my).toFixed(1),
+            size: hit.size || 8,
+            color: hit.color,
             vertical: hit.vertical,
+            enX: hit.enX,
+            enY: hit.enY,
+            enSize: hit.enSize,
           },
         };
         stations.push(st);
@@ -661,7 +693,15 @@ function main() {
         y,
         symbolType: isSuburban ? 'suburban_station' : 'metro_normal',
         lines: [meta.code],
-        label: { dx: 8, dy: -8, vertical: false },
+        label: {
+          x: +(x + 8).toFixed(1),
+          y: +(y + 3).toFixed(1),
+          dx: 8,
+          dy: 3,
+          size: 8,
+          color: '#000000',
+          vertical: false,
+        },
       };
       stations.push(st);
       stationByName.set(key, st);
@@ -853,7 +893,7 @@ function main() {
               bestScore = score;
               chosenPts = [
                 { x: stA.x, y: stA.y },
-                ...simplifyPolyline(sliced, 0.5).slice(1, -1),
+                ...simplifyPolyline(sliced, 0.12).slice(1, -1),
                 { x: stB.x, y: stB.y },
               ];
             }
@@ -917,6 +957,7 @@ function main() {
     edges,
     transfers,
     virtualLinks,
+    lineBadges: ai.lineBadges,
   };
 
   fs.mkdirSync('public/data', { recursive: true });

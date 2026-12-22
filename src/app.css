@@ -3,17 +3,27 @@
   --font-sans: 'Noto Sans SC', 'Source Han Sans SC', system-ui, -apple-system, sans-serif;
   --font-num: 'DINish', 'Barlow Semi Condensed', ui-monospace, monospace;
 
-  --surface-canvas: #f8f9fc;
+  --surface-canvas: #ffffff;
   --surface-bar: #0b173b;
   --on-surface-bar: #eef2ff;
+  --map-paper: #ffffff;
+  --map-ink: #111827;
+  --map-muted: #64748b;
+  --map-railway: #a61710;
+  --map-grid: rgba(203, 213, 225, 0.42);
   --m3-easing-standard: cubic-bezier(0.2, 0, 0, 1);
   --m3-easing-emphasized-decel: cubic-bezier(0.05, 0.7, 0.1, 1);
 }
 
 :root[data-theme='dark'] {
-  --surface-canvas: #0e131f;
+  --surface-canvas: #0d1321;
   --surface-bar: #081028;
   --on-surface-bar: #e3e9ff;
+  --map-paper: #0d1321;
+  --map-ink: #edf2ff;
+  --map-muted: #94a3b8;
+  --map-railway: #ff7373;
+  --map-grid: rgba(51, 65, 95, 0.42);
 }
 
 *,
