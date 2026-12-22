@@ -1,0 +1,9 @@
+[package]
+name = "svg-to-webgl"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+usvg = "0.43"
+lyon_tessellation = "1.0"
+flate2 = "1.0"

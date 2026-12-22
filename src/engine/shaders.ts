@@ -60,62 +60,68 @@ void main() {
 }
 `;
 
-// === BJMINI.ai 3x Lossless OCG Tile Layer Shader (with Hue-Preserving Dark Mode!) ===
-export const TILE_VERT = `#version 300 es
+// === Pre-Triangulated Vector Map Mesh (BMG1: 1 Draw Call, 120fps, 0 SVG DOM, GPU Dark Mode!) ===
+export const MESH_VERT = `#version 300 es
 precision highp float;
-layout(location = 0) in vec2 a_corner; // [0..1, 0..1]
-uniform vec4 u_worldRect; // x0, y0, width, height
+layout(location = 0) in vec2 a_posNorm; // u16 normalized [0..1]
+layout(location = 1) in vec4 a_rgba;    // r, g, b normalized [0..1], flags (0..255 raw via uint/float)
+
+uniform vec2 u_worldSize;
 uniform vec2 u_viewport;
 uniform vec2 u_camPos;
 uniform float u_camZoom;
-out vec2 v_uv;
+uniform float u_dark;
+
+out vec4 v_color;
 
 void main() {
-  vec2 world = u_worldRect.xy + a_corner * u_worldRect.zw;
+  vec2 world = a_posNorm * u_worldSize;
   vec2 screen = (world - u_camPos) * u_camZoom + u_viewport * 0.5;
   vec2 ndc = vec2((screen.x / u_viewport.x) * 2.0 - 1.0, 1.0 - (screen.y / u_viewport.y) * 2.0);
   gl_Position = vec4(ndc, 0.0, 1.0);
-  v_uv = a_corner;
+
+  int rawFlags = int(floor(a_rgba.a * 255.0 + 0.5));
+  int cls = rawFlags & 7;
+  float baseAlpha = float((rawFlags >> 3) & 31) / 31.0;
+
+  vec3 lightRgb = a_rgba.rgb;
+  vec3 darkRgb = lightRgb;
+
+  if (cls == 1) {
+    // Paper white -> deep navy-slate
+    darkRgb = vec3(0.052, 0.074, 0.125);
+  } else if (cls == 2) {
+    // Ink black -> crisp off-white
+    darkRgb = vec3(0.925, 0.949, 1.0);
+  } else if (cls == 3) {
+    // Muted gray (English subtitles) -> cool readable silver
+    darkRgb = vec3(0.58, 0.64, 0.74);
+  } else if (cls == 4) {
+    // Dark crimson railway hub text -> high-contrast coral-red
+    darkRgb = vec3(1.0, 0.46, 0.46);
+  } else {
+    // Chromatic AI metro/rail colors: preserve exact hue, gently lift dark hues & soften glare pastels
+    float lum = dot(lightRgb, vec3(0.299, 0.587, 0.114));
+    float lift = smoothstep(0.42, 0.04, lum) * 0.24;
+    darkRgb = clamp(lightRgb + vec3(lift * 0.85, lift * 0.92, lift * 1.05), 0.0, 1.0);
+    float pastelSoften = smoothstep(0.82, 0.97, lum) * 0.35;
+    darkRgb = mix(darkRgb, darkRgb * 0.52 + vec3(0.08, 0.11, 0.18), pastelSoften);
+  }
+
+  v_color = vec4(mix(lightRgb, darkRgb, u_dark), baseAlpha);
 }
 `;
 
-export const TILE_FRAG = `#version 300 es
+export const MESH_FRAG = `#version 300 es
 precision highp float;
-in vec2 v_uv;
-uniform sampler2D u_tex;
-uniform float u_dark;
+in vec4 v_color;
 uniform float u_opacity;
 out vec4 fragColor;
 
 void main() {
-  vec4 tex = texture(u_tex, v_uv);
-  float a = tex.a * u_opacity;
-  if (a < 0.008) discard;
-
-  vec3 rgb = tex.rgb;
-  if (u_dark > 0.005) {
-    float maxC = max(rgb.r, max(rgb.g, rgb.b));
-    float minC = min(rgb.r, min(rgb.g, rgb.b));
-    float chroma = maxC - minC;
-    float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
-
-    // Achromatic (black text, gray English subtitles, white station cores): invert luminance cleanly
-    float invLum = mix(0.93, 0.08, lum);
-    vec3 achromaticDark = vec3(invLum * 0.94, invLum * 0.96, invLum * 1.02);
-
-    // Chromatic (metro lines, blue arrows, red railway hubs, line badges): preserve exact AI hue + lift dark shades
-    float lift = smoothstep(0.45, 0.05, lum) * 0.28;
-    vec3 chromaticDark = clamp(rgb + vec3(lift * 0.85, lift * 0.92, lift * 1.05), 0.0, 1.0);
-    // Soften very light pastel fills slightly so they don't glare in dark mode
-    float pastelDim = smoothstep(0.75, 0.96, lum) * 0.42;
-    chromaticDark = mix(chromaticDark, chromaticDark * 0.45 + vec3(0.08, 0.11, 0.18), pastelDim);
-
-    float chromaWeight = smoothstep(0.05, 0.22, chroma);
-    vec3 darkRgb = mix(achromaticDark, chromaticDark, chromaWeight);
-    rgb = mix(rgb, darkRgb, u_dark);
-  }
-
-  fragColor = vec4(rgb, a);
+  float a = v_color.a * u_opacity;
+  if (a < 0.005) discard;
+  fragColor = vec4(v_color.rgb, a);
 }
 `;
 

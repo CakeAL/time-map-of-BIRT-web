@@ -26,9 +26,6 @@
   import { formatClockHM } from './ui/formatters';
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
-  let stageEl = $state<HTMLDivElement | null>(null);
-  let svgBaseHost = $state<HTMLDivElement | null>(null);
-  let svgTimesHost = $state<HTMLDivElement | null>(null);
   let network = $state<NetworkData | null>(null);
   let loadError = $state<string | null>(null);
   let activeTrainCount = $state(0);
@@ -217,21 +214,9 @@
 
     (async () => {
       try {
-        const [net, baseSvgText, timesSvgText] = await Promise.all([
-          loadNetworkData(),
-          fetch('./data/map-base.svg').then((r) => {
-            if (!r.ok) throw new Error(`Failed to load map-base.svg: ${r.status}`);
-            return r.text();
-          }),
-          fetch('./data/map-times.svg').then((r) => {
-            if (!r.ok) throw new Error(`Failed to load map-times.svg: ${r.status}`);
-            return r.text();
-          }),
-        ]);
+        const net = await loadNetworkData();
         if (disposed) return;
         network = net;
-        if (svgBaseHost) svgBaseHost.innerHTML = baseSvgText;
-        if (svgTimesHost) svgTimesHost.innerHTML = timesSvgText;
 
         const { geoms, byPairKey } = buildEdgeRuntimeGeoms(net);
         spatialGrid = new StationSpatialGrid(net.stations, net.bounds.width, net.bounds.height);
@@ -413,18 +398,12 @@
           }
 
           camera!.step(dt);
-
-          // Sync pure-vector SVG stage transform 1:1 with WebGL2 CameraSpring
-          if (stageEl && camera) {
-            const tx = camera.viewportW * 0.5 - camera.x * camera.zoom;
-            const ty = camera.viewportH * 0.5 - camera.y * camera.zoom;
-            stageEl.style.transform = `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${camera.zoom.toFixed(5)})`;
-          }
-
           renderer!.render(camera!, {
             dt,
             timeSec: nowMs * 0.001,
             darkMode: appState.darkMode,
+            showGrid: appState.showGrid,
+            showIntervalTimes: appState.showIntervalTimes,
             showLiveTrains: appState.showLiveTrains,
             fontScale: appState.fontScaleMultiplier,
             selectedStationId: appState.selectedStationId,
@@ -453,24 +432,8 @@
   });
 </script>
 
-<main class="app-root" class:show-grid={appState.showGrid}>
-  <!-- Pure-Vector BJMINI.ai Layered SVG Stage (100% Infinite-Zoom Vector, Zero Raster Bloat!) -->
-  <div class="svg-viewport" aria-hidden="true">
-    <div bind:this={stageEl} class="svg-stage">
-      <div
-        bind:this={svgBaseHost}
-        class="svg-layer svg-base"
-        class:dimmed={appState.activeRoute !== null}
-      ></div>
-      <div
-        bind:this={svgTimesHost}
-        class="svg-layer svg-times"
-        class:visible={appState.showIntervalTimes && appState.activeRoute === null}
-      ></div>
-    </div>
-  </div>
-
-  <!-- Transparent WebGL2 Dynamic Overlay (Seamless 2-Pass Route, M3 Click Pulse, 0-GC Live Trains) -->
+<main class="app-root">
+  <!-- 100% Pure WebGL2 120fps Canvas (0 SVG DOM nodes, World-Space Moving Grid + BMG1 Meshes + Live Trains) -->
   <canvas bind:this={canvasEl} class="map-canvas"></canvas>
 
   <!-- Minimal procedural Compass Rose decorative overlay (top-right subtle badge) -->
@@ -588,58 +551,6 @@
     height: 100%;
     overflow: hidden;
     background: var(--map-paper);
-    transition: background 260ms var(--m3-easing-standard);
-  }
-
-  .app-root.show-grid {
-    background-image:
-      linear-gradient(to right, var(--map-grid) 1px, transparent 1px),
-      linear-gradient(to bottom, var(--map-grid) 1px, transparent 1px);
-    background-size: 64px 64px;
-  }
-
-  .svg-viewport {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    pointer-events: none;
-  }
-
-  .svg-stage {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 2267.87px;
-    height: 2120px;
-    transform-origin: 0 0;
-  }
-
-  .svg-layer {
-    position: absolute;
-    inset: 0;
-    transition: opacity 220ms var(--m3-easing-standard);
-  }
-
-  .svg-layer :global(svg) {
-    display: block;
-    width: 2267.87px;
-    height: 2120px;
-  }
-
-  .svg-base {
-    opacity: 1;
-  }
-
-  .svg-base.dimmed {
-    opacity: 0.2;
-  }
-
-  .svg-times {
-    opacity: 0;
-  }
-
-  .svg-times.visible {
-    opacity: 1;
   }
 
   .map-canvas {
