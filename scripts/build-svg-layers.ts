@@ -31,10 +31,17 @@ function patchPdfOcg(raw: Buffer, onIds: number[], outPdf: string): void {
 
 function cleanRawSvgForUsvg(svgRaw: string): string {
   let s = svgRaw;
-  // Convert constant-opacity <mask><g filter="..."><rect ... fill-opacity="X"/></g></mask> into native opacity="X"
+
+  // 1. Strip "pt" units on root <svg width="..." height="..."> so user units equal exact 72dpi PDF points (2267.87 x 2294.33)
+  s = s.replace(
+    /<svg([^>]*?)width="([\d.]+)pt"([^>]*?)height="([\d.]+)pt"/,
+    '<svg$1width="$2"$3height="$4"',
+  );
+
+  // 2. Convert multiline constant-opacity <mask><g filter="..."><rect ... fill-opacity="X"/></g></mask> into native opacity="X"
   const maskOpacity = new Map<string, string>();
   s = s.replace(
-    /<mask id="([^"]+)"><g[^>]*><rect[^>]*fill-opacity="([\d.]+)"\/><\/g><\/mask>/g,
+    /<mask id="([^"]+)">\s*<g[^>]*>\s*<rect[^>]*fill-opacity="([\d.]+)"\s*\/>\s*<\/g>\s*<\/mask>/g,
     (_, id: string, op: string) => {
       maskOpacity.set(id, op);
       return '';
@@ -46,6 +53,80 @@ function cleanRawSvgForUsvg(svgRaw: string): string {
       return op !== undefined ? `opacity="${op}"` : full;
     });
   }
+
+  // 3. Inline clipPath geometry onto gradient-filled PDF shading rects (fixes scalloped badges & rounded gradient pills turning into diamonds!)
+  const clipPathD = new Map<string, string>();
+  for (const m of s.matchAll(
+    /<clipPath id="(clip-\d+)">\s*<path[^>]*d="([^"]+)"[^>]*\/>\s*<\/clipPath>/g,
+  )) {
+    clipPathD.set(m[1], m[2]);
+  }
+  let inlinedGrads = 0;
+  s = s.replace(
+    /<g clip-path="url\(#(clip-\d+)\)">\s*<path([^>]*?fill="url\(#[^"]+\)"[^>]*?)\s+d="[^"]+"([^>]*?)\/>\s*<\/g>/g,
+    (full, clipId: string, beforeD: string, afterD: string) => {
+      const realD = clipPathD.get(clipId);
+      if (!realD) return full;
+      inlinedGrads++;
+      return `<path${beforeD} d="${realD}"${afterD}/>`;
+    },
+  );
+  // Also catch attribute ordering where d="..." comes before fill="url(...)"
+  s = s.replace(
+    /<g clip-path="url\(#(clip-\d+)\)">\s*<path([^>]*?)\s+d="[^"]+"([^>]*?fill="url\(#[^"]+\)"[^>]*?)\/>\s*<\/g>/g,
+    (full, clipId: string, beforeD: string, afterD: string) => {
+      const realD = clipPathD.get(clipId);
+      if (!realD) return full;
+      inlinedGrads++;
+      return `<path${beforeD} d="${realD}"${afterD}/>`;
+    },
+  );
+  // 4. Inline <use xlink:href="#source-N" transform="matrix(...)"/> directly into <g transform="matrix(...)">
+  //    (Eliminates usvg 0.43 bug that double-applies <use> translation when inside opacity/clip groups,
+  //     snapping all 519 pastel quatrefoil backgrounds back onto their exact interval shields!)
+  const sourceBlocks = new Map<string, string>();
+  const sourceRegex = /<g id="(source-\d+)"[^>]*>/g;
+  let sm: RegExpExecArray | null;
+  while ((sm = sourceRegex.exec(s)) !== null) {
+    const id = sm[1];
+    const startIdx = sm.index;
+    const openEnd = startIdx + sm[0].length;
+    let depth = 1;
+    let pos = openEnd;
+    while (depth > 0 && pos < s.length) {
+      const nextOpen = s.indexOf('<g', pos);
+      const nextClose = s.indexOf('</g>', pos);
+      if (nextClose === -1) break;
+      if (nextOpen !== -1 && nextOpen < nextClose && /[\s>]/.test(s[nextOpen + 2] ?? '')) {
+        depth++;
+        pos = nextOpen + 2;
+      } else {
+        depth--;
+        if (depth === 0) {
+          sourceBlocks.set(id, s.slice(openEnd, nextClose));
+          pos = nextClose + 4;
+          break;
+        }
+        pos = nextClose + 4;
+      }
+    }
+  }
+  let inlinedSources = 0;
+  if (sourceBlocks.size > 0) {
+    s = s.replace(
+      /<use\s+xlink:href="#(source-\d+)"\s+transform="([^"]+)"\s*\/>/g,
+      (full, id: string, tr: string) => {
+        const inner = sourceBlocks.get(id);
+        if (!inner) return full;
+        inlinedSources++;
+        return `<g transform="${tr}">${inner}</g>`;
+      },
+    );
+  }
+  console.log(
+    `  [svg-clean] masks converted: ${maskOpacity.size}, gradient clipPaths inlined: ${inlinedGrads}, source <use> inlined: ${inlinedSources}`,
+  );
+
   if (!/filter="url\(#/.test(s)) {
     s = s.replace(/<filter[\s\S]*?<\/filter>/g, '');
   }

@@ -220,7 +220,7 @@ fn walk_group(
                             usvg::FillRule::NonZero => FillRule::NonZero,
                             usvg::FillRule::EvenOdd => FillRule::EvenOdd,
                         };
-                        let opts = FillOptions::tolerance(0.12).with_fill_rule(rule);
+                        let opts = FillOptions::tolerance(0.015).with_fill_rule(rule);
                         let paint = fill.paint();
                         let _ = fill_tess.tessellate_path(
                             &lyon_path,
@@ -275,7 +275,7 @@ fn walk_group(
                             usvg::LineJoin::Round => LineJoin::Round,
                             usvg::LineJoin::Bevel => LineJoin::Bevel,
                         };
-                        let opts = StrokeOptions::tolerance(0.12)
+                        let opts = StrokeOptions::tolerance(0.015)
                             .with_line_width(stroke.width().get() * scale)
                             .with_line_cap(cap)
                             .with_line_join(join)
@@ -310,8 +310,16 @@ fn walk_group(
 
 fn compile_svg_to_bin(in_svg: &Path, out_bin: &Path) {
     let svg_data = fs::read(in_svg).expect("Failed to read input SVG");
-    let opt = Options::default();
+    let mut opt = Options::default();
+    opt.dpi = 72.0; // Exact 1:1 PDF point coordinates (prevents 96/72 = 1.333x scaling & bottom-right crop!)
     let tree = Tree::from_data(&svg_data, &opt).expect("Failed to parse SVG with usvg");
+    let sz = tree.size();
+    assert!(
+        (sz.width() - WORLD_W).abs() < 2.0,
+        "SVG width mismatch: got {}, expected {} (check DPI/pt units!)",
+        sz.width(),
+        WORLD_W
+    );
 
     let mut mesh: VertexBuffers<GpuVertex, u32> = VertexBuffers::new();
     let mut fill_tess = FillTessellator::new();
