@@ -11,6 +11,8 @@
     "build:network": "tsx scripts/build-network.ts",
     "build:timetables": "tsx scripts/build-timetables.ts",
     "build:svg": "tsx scripts/build-svg-layers.ts",
+    "build:brand": "tsx scripts/extract-brand-assets.ts",
+    "sync:timetables": "tsx scripts/sync-bst.ts",
     "build:data": "pnpm build:network && pnpm build:timetables && pnpm build:svg",
     "test": "vitest run",
     "test:watch": "vitest"

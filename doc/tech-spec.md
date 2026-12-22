@@ -1,6 +1,6 @@
 # 北京轨道交通时间图（Web 版）方案
 
-> 本文档为最终定型架构规范。确立以 **「纯数据驱动的程序化绘制（Data-Driven Procedural Rendering）」** 替代全量 SVG/PDF 贴图，结合 **WebGL2 解析 SDF 渲染、零 GC 高帧率列车引擎、顶层原生响应式 TabBar、`Beijing-Subway-Tools` 真实时刻表与距离数据、Material Design 3 动效规范及 100% 开源字体体系**，实现兼具原 PDF 设计灵魂、极致性能与纯静态 GitHub Pages 托管的现代轨道交通 Web 应用。
+> 本文档记录最终落地定型架构：采用 **「离线 Rust（`usvg + lyon_tessellation`）矢量网格预编译 + 纯手写 WebGL2 零 DOM 120fps 渲染 + 声明式结构化数据驱动动态叠加层」**，彻底避免位图糊边与数万 SVG DOM 节点卡顿；结合 **世界空间跟随田字格、零 GC 高帧率列车引擎、高度还原原稿的顶层原生 Dock / 移动端 M3 Navigation Bar、`Beijing-Subway-Tools` 一键同步时刻表、M3 动态线路取色（`@material/material-color-utilities`）与声明式 `data/` 可扩展配置**，实现兼具 100% 原稿设计灵魂、极致流畅性能与极简维护成本的纯静态 GitHub Pages 应用。
 
 ---
 
@@ -36,12 +36,12 @@
 
 | 模块 | 最终选型 | 极致性能与工程理由 |
 | :--- | :--- | :--- |
-| **渲染引擎** | **纯手写 TypeScript + WebGL2 程序化 SDF**（零 Three.js/PixiJS，每帧 **5–6 Draw Calls**） | 不经过 SVG DOM、不经过 Canvas 2D 逐帧重绘；所有线段、圆角、虚线、站点圆点、换乘胶囊、六边形用时标牌、列车胶囊与田字格全由 GPU 片元着色器解析计算，缩放任意倍率绝对锐利，120Hz 手机端零掉帧。 |
-| **文字渲染** | **多字体无损 MTSDF 图集**（PNG / 无损 WebP）+ `fwidth` 屏幕空间抗锯齿 | 一次上传显存、1 个 Draw Call 渲染全网千余站名与区间数字；支持横/竖排，缩放无闪烁，支持无损假加粗与描边光环，且字体全开源无版权隐患。 |
-| **数据抽取与编译（离线）** | **轻量构建脚本（Python / TypeScript）+ `msdf-atlas-gen`** | 无需维护重型 Rust 几何三角化管线；只需从 `BJMINI.ai` 抽取线段控制点与站名锚点，融合 `北京地铁时间数据库.xlsx` 与 `Beijing-Subway-Tools`（时刻表 + 边距离 + 换乘时间），编译为极简二进制/JSON 静态产物。 |
-| **算路与列车仿真** | **纯 TypeScript + 扁平 `TypedArray`（+ 可选 Web Worker）** | 全网 448 站、~33 线，纯 TS + `TypedArray` 执行时间依赖 Dijkstra / **RAPTOR** 班次路由仅需 **`1–3 ms`**；时刻表加载与索引构建可放 Web Worker，保证主线程 0 阻塞。 |
-| **UI 与动效框架** | **Svelte 5 (Runes)** + **`material-color-utilities`** + **M3 Motion Spring/Easing** | 编译型零虚拟 DOM 开销（运行时 ~25 KB），与 WebGL2 相机和 60–120 fps 时钟状态联动无重渲染风暴；所有界面严格遵循 M3 组件与动效标准。 |
-| **托管与缓存** | **Vite 6** + **GitHub Pages** + **Service Worker / IndexedDB** | 纯静态托管，时刻表二进制包本地持久化缓存，二次打开真正毫秒级秒开。 |
+| **矢量底图离线编译** | **Rust (`crates/svg-to-webgl`: `usvg + lyon_tessellation`) -> `BMG1` `u16` 量化网格** | 直接解析 `BJMINI.ai` OCG 矢量图层（底图 `map_base.bin.gz` 与区间用时 `map_times.bin.gz`），离线预三角化并附带语义 `colorClass`；彻底告别 32,000+ SVG DOM 节点重排卡顿，实现无限倍率矢量锐利与 60–120 fps 零抖动平移缩放。 |
+| **渲染引擎** | **纯手写 TypeScript + WebGL2**（零 Three.js/PixiJS，每帧 **5–8 Draw Calls**） | 单画布统一绘制：世界空间跟随移动的解析 `田字格`、`BMG1` 矢量底图与互斥区间用时层（含 GPU `colorClass` 暗黑模式平滑插值）、2-Pass 无缝路线高亮丝带、5× 超采样原稿四叶草/花边耗时标牌、M3 站点弹性脉冲与 0-GC Instanced SDF 实时列车。 |
+| **声明式扩展管线** | **`data/*.json` + `scripts/sync-bst.ts` + `pnpm build:data`** | 线路清单/配色（`data/lines.config.json`）、市郊铁路（`data/suburban.json`）、站位精校覆写（`data/station-overrides.json`）全部外置；新开线路或更新时刻表只需更新配置并运行 `pnpm sync:timetables` 或 `pnpm build:data`，并自动执行“零折线异常”拓扑校验。 |
+| **算路与列车仿真** | **纯 TypeScript + 扁平 `TypedArray`** | 全网 449 站、536 边，纯 TS 路由规划仅需 `1–3 ms`；`timetable_weekday.bin`（~90 KB gz）与 `timetable_weekend.bin`（~65 KB gz）按需懒加载，热循环 0 GC 驱动全网 1,000+ 辆实时列车。 |
+| **UI 与动态取色** | **Svelte 5 (Runes)** + **`@material/material-color-utilities` (`SchemeTonalSpot`)** | 零 Svelte 弃用警告；桌面底栏 1:1 复刻原 `.ai` 浅蓝灰窗棂 + “北京”书法 + 跨缝 BIRT 徽章 + 深靛蓝控制条；站点卡、时刻表（M3 画圈标注区间车）与路线面板随所选线路实时动态取色；移动端提供标准 M3 Navigation Bar 与三段式可拖拽 Bottom Sheet。 |
+| **托管与部署** | **Vite 6** + **GitHub Pages** | 纯静态产物直出，`source/` 与 `.cache/` 不入库，GitHub Actions 自动校验并发布。 |
 
 ---
 

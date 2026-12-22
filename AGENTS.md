@@ -6,22 +6,23 @@
 
 ## 1. 核心架构红线（不可违背）
 
-1. **纯数据驱动的程序化绘制（Data-Driven Procedural Rendering）**
-   - **禁止**把整张 `.ai` / PDF / SVG 导出成整图位图或巨型三角网格塞进前端。
-   - 前端地图主体（线路、圆角、市郊双线、出站换乘虚线、6 类车站符号、换乘胶囊、六边形区间用时盾牌、背景田字格、实时列车）**全部由结构化数据经 WebGL2 着色器程序化绘制**。
-   - 仅极少数无法程序化的装饰插图（指北针、徽章、小巧思、“北京”书法图标）允许以轻量 SVG/WebP 精灵形式保留。
+1. **矢量编译 WebGL2 零卡顿底图 + 结构化数据驱动动态叠加层**
+   - **禁止**把整张 `.ai` / PDF 导出为位图瓦片，也**禁止**把数万 SVG DOM 节点直接挂载进浏览器主线程（会造成缩放/拖拽卡顿）。
+   - 离线由 Rust（`crates/svg-to-webgl`，基于 `usvg + lyon_tessellation`）将 `source/BJMINI.ai` 的原始 OCG 矢量图层预三角化并 `u16` 量化为极轻量二进制 GPU 网格（`public/data/map_base.bin.gz` 与 `public/data/map_times.bin.gz`），运行时由纯手写 WebGL2 渲染器零 DOM 直绘，并同步支持世界空间跟随移动的 `田字格` 着色器与 GPU `colorClass` 暗黑模式平滑插值。
+   - 拓扑路网（`public/data/network.json`）、平日/双休日二进制时刻表（`timetable_weekday.bin` / `timetable_weekend.bin`）、路线双 Pass 高亮丝带、原稿四叶草/花边徽章耗时标牌、M3 点击脉冲与 0-GC Instanced SDF 实时列车全部由结构化数据驱动叠加在同一 WebGL2 画布上。
+   - 品牌装饰资产（`public/favicon.svg` 原稿花边徽章、`public/assets/beijing-calligraphy.svg` 书法矢量）以轻量 SVG 形式供顶层 HTML/CSS UI 使用。
 2. **底栏必须在网页最顶层（严禁画进 Canvas/WebGL）**
-   - 原 PDF 底部横幅重构为**最顶层原生 HTML/CSS UI**（桌面端为底部 Dock/Control Bar，移动端自动适配为 **Material Design 3 Navigation Bar / TabBar + 可拖拽 Bottom Sheet**），延续原图深靛蓝 + 窗棂纹理 + “北京”视觉识别，包含图例与注意事项弹窗入口。
-3. **严格分层与互斥规则**
+   - 原 PDF 底部横幅重构为**最顶层原生 HTML/CSS UI**（桌面端还原 `.ai` 浅蓝灰窗棂 + “北京”书法 + 跨缝凸出 BIRT 徽章 + 深靛蓝窗棂控制栏；移动端自动适配为 **Material Design 3 Navigation Bar + 可拖拽三段式 Bottom Sheet**），包含图例与注意事项弹窗入口。
+3. **声明式高可扩展性**
+   - 所有线路元数据、市郊铁路、站位人工校验覆写均外置在 `data/`（`lines.config.json`、`suburban.json`、`station-overrides.json`），新开线路或更新时刻表只需编辑配置或执行 `pnpm sync:timetables` / `pnpm build:data`。
+4. **严格分层与互斥规则**
    - 所有视觉图层均须独立可控。
    - **「区间用时层」**与**「实时车辆层」严格互斥**（二选一或同时关闭）；在状态机层强约束，禁止两层同时常驻叠加造成视觉混乱。
-   - **例外**：处于「路线规划结果态」时，推荐路线沿途的**每一个相邻区间耗时**及**长距离换乘 / 出站虚拟换乘耗时**必须清晰标注在路线上。
-4. **配色与字体纪律**
+   - **例外**：处于「路线规划结果态」时，推荐路线沿途的**每一个相邻区间耗时**及**长距离换乘 / 出站虚拟换乘耗时**必须使用原稿风格四叶草盾牌 / 花边圆章清晰标注在路线上。
+5. **配色、M3 动态取色与字体纪律**
    - **单一原稿配色 + 暗黑模式**：严格还原 `.ai` 原稿线路与图元配色，**不引入多主题色卡切换**；完整支持亮色 / 暗黑模式（Dark Mode）平滑过渡（暗底采用低眩光深蓝灰并做暗色线路微提亮补偿）。
-   - **100% 开源字体（SIL OFL 1.1）**：禁止分发微软雅黑、Bahnschrift 等商业字体。统一使用：
-     - 标题/特色：`SmileySans-Oblique`（得意黑）
-     - 站名/正文：`Source Han Sans SC` / `Noto Sans SC`（思源黑体，支持横/竖排）
-     - 数字/编号/时钟/时刻表：`DINish` 或 `Barlow Semi Condensed`（必须启用 `tabular-nums` 等宽数字防抖动）
+   - **M3 动态线路取色**：站点卡片、时刻表弹窗、路线面板通过 `@material/material-color-utilities`（`SchemeTonalSpot`）实时提取当前选中线路颜色生成高可读 M3 色阶，在换乘站切换不同线路时界面配色同步联动过渡。
+   - **100% 开源字体（SIL OFL 1.1）**：禁止分发微软雅黑、Bahnschrift 等商业字体。UI 统一使用 `SmileySans-Oblique`（得意黑）、`Source Han Sans SC` / `Noto Sans SC`（思源黑体）与 `DINish` / `Barlow Semi Condensed`（启用 `tabular-nums` 等宽数字）；地图文字由离线 Rust 管线烘焙为纯几何网格，不分发任何商业字体文件。
 
 ---
 
