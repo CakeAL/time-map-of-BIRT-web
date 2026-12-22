@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
+    "build:network": "tsx scripts/build-network.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -16,9 +17,11 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "json5": "^2.2.3",
     "svelte": "^5.25.0",
     "svelte-check": "^4.1.5",
     "tslib": "^2.8.1",
+    "tsx": "^4.23.16",
     "typescript": "^5.8.2",
     "vite": "^6.2.3",
     "vitest": "^3.0.9"
