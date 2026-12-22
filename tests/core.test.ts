@@ -36,6 +36,32 @@ describe('Beijing Rail Time Map core invariants', () => {
       expect(e.nominalDurationSec).toBeGreaterThan(0);
       expect(e.displayMin).toBeGreaterThanOrEqual(1);
     }
+
+    // Zero zig-zag station coordinate inversions across all 32 lines
+    const byLine = new Map<string, typeof net.edges>();
+    for (const e of net.edges) {
+      const arr = byLine.get(e.lineCode) ?? [];
+      arr.push(e);
+      byLine.set(e.lineCode, arr);
+    }
+    let zigzags = 0;
+    for (const list of byLine.values()) {
+      for (let i = 1; i < list.length; i++) {
+        const a = list[i - 1];
+        const b = list[i];
+        if (a.toStationId !== b.fromStationId) continue;
+        const p0 = net.stations[a.fromStationId];
+        const p1 = net.stations[a.toStationId];
+        const p2 = net.stations[b.toStationId];
+        const l1 = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+        const l2 = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (l1 > 1 && l2 > 1) {
+          const cos = ((p1.x - p0.x) * (p2.x - p1.x) + (p1.y - p0.y) * (p2.y - p1.y)) / (l1 * l2);
+          if (cos < -0.55) zigzags++;
+        }
+      }
+    }
+    expect(zigzags).toBe(0);
   });
 
   it('decodes weekday and weekend binary timetables with short-turn 区间车 distinction', () => {

@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import JSON5 from 'json5';
-import { extractBjminiAi, type PdfPoint, type PdfStrokePath } from './lib/bjmini-pdf.ts';
+import {
+  extractBjminiAi,
+  type PdfPoint,
+  type PdfStationMarker,
+  type PdfStrokePath,
+  type PdfTextItem,
+} from './lib/bjmini-pdf.ts';
 
 interface BstStation {
   name: string;
@@ -12,11 +18,8 @@ interface BstStation {
 interface BstLineFile {
   name: string;
   color?: string;
-  aliases?: string[];
   design_speed?: number;
   stations: BstStation[];
-  train_routes?: Record<string, Record<string, unknown>>;
-  timetable?: Record<string, Record<string, Record<string, unknown>>>;
 }
 
 interface BstTransferRule {
@@ -25,8 +28,6 @@ interface BstTransferRule {
   minutes: number;
   distance?: number;
   stairs?: number;
-  from_direction?: string;
-  to_direction?: string;
   apply_time?: unknown[];
 }
 
@@ -39,85 +40,12 @@ interface LineStyleMeta {
   darkColor: string;
   style: 'metro' | 'metro_express' | 'suburban_double' | 'airport' | 'tram';
   isLoop?: boolean;
-  throughWith?: string;
 }
 
-// Authoritative AI color palette directly from BJMINI.ai MC6 (single faithful palette + dark mode L* lift)
-const LINE_META: LineStyleMeta[] = [
-  { code: 'M1', bstFile: 'line1.json5', name: '1号线-八通线', shortName: '1', aiColor: '#BF2826', darkColor: '#E04845', style: 'metro' },
-  { code: 'M2', bstFile: 'line2.json5', name: '2号线', shortName: '2', aiColor: '#00689B', darkColor: '#2B93C9', style: 'metro', isLoop: true },
-  { code: 'M3', bstFile: 'line3.json5', name: '3号线', shortName: '3', aiColor: '#D14A3F', darkColor: '#E8685D', style: 'metro' },
-  { code: 'M4', bstFile: 'line4.json5', name: '4号线-大兴线', shortName: '4', aiColor: '#009B95', darkColor: '#1FBFB8', style: 'metro' },
-  { code: 'M5', bstFile: 'line5.json5', name: '5号线', shortName: '5', aiColor: '#9B0068', darkColor: '#CE3B9C', style: 'metro' },
-  { code: 'M6', bstFile: 'line6.json5', name: '6号线', shortName: '6', aiColor: '#B89031', darkColor: '#D6AF4C', style: 'metro_express' },
-  { code: 'M7', bstFile: 'line7.json5', name: '7号线', shortName: '7', aiColor: '#FFB500', darkColor: '#FFC533', style: 'metro' },
-  { code: 'M8', bstFile: 'line8.json5', name: '8号线', shortName: '8', aiColor: '#009B46', darkColor: '#20BE66', style: 'metro' },
-  { code: 'M9', bstFile: 'line9.json5', name: '9号线', shortName: '9', aiColor: '#A9C421', darkColor: '#BDD83B', style: 'metro' },
-  { code: 'M10', bstFile: 'line10.json5', name: '10号线', shortName: '10', aiColor: '#00819B', darkColor: '#23A9C4', style: 'metro', isLoop: true },
-  { code: 'M11', bstFile: 'line11.json5', name: '11号线', shortName: '11', aiColor: '#BF5B26', darkColor: '#E07943', style: 'metro' },
-  { code: 'M12', bstFile: 'line12.json5', name: '12号线', shortName: '12', aiColor: '#BF7F26', darkColor: '#DF9D41', style: 'metro' },
-  { code: 'M13', bstFile: 'line13.json5', name: '13号线', shortName: '13', aiColor: '#FFD126', darkColor: '#FFDC54', style: 'metro' },
-  { code: 'M14', bstFile: 'line14.json5', name: '14号线', shortName: '14', aiColor: '#A63F3F', darkColor: '#CF6363', style: 'metro' },
-  { code: 'M15', bstFile: 'line15.json5', name: '15号线', shortName: '15', aiColor: '#59009B', darkColor: '#9847D9', style: 'metro' },
-  { code: 'M16', bstFile: 'line16.json5', name: '16号线', shortName: '16', aiColor: '#819B00', darkColor: '#A3BF1F', style: 'metro' },
-  { code: 'M17', bstFile: 'line17.json5', name: '17号线', shortName: '17', aiColor: '#009B9B', darkColor: '#22C2C2', style: 'metro' },
-  { code: 'M18', bstFile: 'line18.json5', name: '18号线', shortName: '18', aiColor: '#6157A9', darkColor: '#8A80D4', style: 'metro' },
-  { code: 'M19', bstFile: 'line19.json5', name: '19号线', shortName: '19', aiColor: '#9A52A8', darkColor: '#BD75CC', style: 'metro' },
-  { code: 'M24', bstFile: 'yizhuang-line.json5', name: '亦庄线', shortName: '亦庄', aiColor: '#BF2659', darkColor: '#E24A7D', style: 'metro' },
-  { code: 'M25', bstFile: 'fangshan-line.json5', name: '房山线', shortName: '房山', aiColor: '#DD7727', darkColor: '#F29346', style: 'metro' },
-  { code: 'M25Y', bstFile: 'yanfang-line.json5', name: '燕房线', shortName: '燕房', aiColor: '#DD7727', darkColor: '#F29346', style: 'metro' },
-  { code: 'M26', bstFile: 'line-s1.json5', name: 'S1线', shortName: 'S1', aiColor: '#AC6014', darkColor: '#D48333', style: 'metro' },
-  { code: 'M27', bstFile: 'changping-line.json5', name: '昌平线', shortName: '昌平', aiColor: '#BF2681', darkColor: '#E24EA5', style: 'metro' },
-  { code: 'M29', bstFile: 'xijiao-line.json5', name: '西郊线', shortName: '西郊', aiColor: '#BF2628', darkColor: '#E34B4D', style: 'tram' },
-  { code: 'T1', bstFile: 'yizhuang-t1-line.json5', name: '亦庄T1线', shortName: 'T1', aiColor: '#BF2628', darkColor: '#E34B4D', style: 'tram' },
-  { code: 'M34', bstFile: 'capital-airport-express.json5', name: '首都机场线', shortName: '首机', aiColor: '#9776B0', darkColor: '#B898D1', style: 'airport' },
-  { code: 'M35', bstFile: 'daxing-airport-express.json5', name: '大兴机场线', shortName: '大机', aiColor: '#00009B', darkColor: '#4D5CF0', style: 'airport' },
-  { code: 'SR_S1', name: '城市副中心线', shortName: 'S1市郊', aiColor: '#912324', darkColor: '#C74647', style: 'suburban_double' },
-  { code: 'SR_S2', name: '市郊S2线', shortName: 'S2', aiColor: '#3B3B82', darkColor: '#6D6DC4', style: 'suburban_double' },
-  { code: 'SR_S5', name: '怀密线', shortName: 'S5怀密', aiColor: '#BF2638', darkColor: '#E04D5E', style: 'suburban_double' },
-  { code: 'SR_S6', name: '通密线', shortName: 'S6通密', aiColor: '#277D5F', darkColor: '#42A885', style: 'suburban_double' },
-];
-
-const SUBURBAN_LINES: Record<string, Array<{ name: string; durMin: number; distM: number }>> = {
-  SR_S1: [
-    { name: '良乡站', durMin: 0, distM: 0 },
-    { name: '北京西站', durMin: 30, distM: 31000 },
-    { name: '北京站', durMin: 15, distM: 9200 },
-    { name: '北京东站', durMin: 10, distM: 4800 },
-    { name: '通州站', durMin: 15, distM: 14500 },
-    { name: '乔庄东站', durMin: 10, distM: 4200 },
-  ],
-  SR_S2: [
-    { name: '黄土店站', durMin: 0, distM: 0 },
-    { name: '南口站', durMin: 27, distM: 29500 },
-    { name: '八达岭站', durMin: 55, distM: 24500 },
-    { name: '延庆站', durMin: 20, distM: 13600 },
-  ],
-  SR_S5: [
-    { name: '北京北站', durMin: 0, distM: 0 },
-    { name: '清河站', durMin: 15, distM: 11200 },
-    { name: '昌平北站', durMin: 25, distM: 27500 },
-    { name: '雁栖湖站', durMin: 35, distM: 38200 },
-    { name: '怀柔北站', durMin: 10, distM: 10400 },
-    { name: '黑山寺站', durMin: 20, distM: 16200 },
-    { name: '古北口站', durMin: 45, distM: 41100 },
-  ],
-  SR_S6: [
-    { name: '通州西站', durMin: 0, distM: 0 },
-    { name: '顺义站', durMin: 25, distM: 24200 },
-    { name: '牛栏山站', durMin: 10, distM: 11800 },
-    { name: '怀柔站', durMin: 20, distM: 17500 },
-    { name: '雁栖湖站', durMin: 10, distM: 9200 },
-    { name: '怀柔北站', durMin: 10, distM: 8800 },
-  ],
-};
-
-// Known station name normalizations between BST and BJMINI.ai labels
 const NAME_ALIASES: Record<string, string[]> = {
   '3号航站楼': ['3号航站楼', 'T3航站楼', '首都机场3号航站楼'],
   '2号航站楼': ['2号航站楼', 'T2航站楼', '首都机场2号航站楼'],
   '大兴机场': ['大兴机场', '大兴机场站'],
-  '大兴新城': ['大兴新城'],
   '北京西站': ['北京西站', '北京西'],
   '北京南站': ['北京南站', '北京南'],
   '北京站': ['北京站'],
@@ -125,30 +53,13 @@ const NAME_ALIASES: Record<string, string[]> = {
   '北京丰台站': ['丰台站', '北京丰台站'],
   '丰台站': ['丰台站', '北京丰台站'],
   '清河站': ['清河站', '清河'],
-  '亦庄火车站': ['亦庄火车站'],
-  '国家植物园': ['国家植物园', '植物园'],
-  '颐和园西门': ['颐和园西门'],
-  '八宝山': ['八宝山'],
-  '苹果园': ['苹果园'],
-  '环球度假区': ['环球度假区'],
-  '花庄': ['花庄'],
-  '经海一路': ['经海一路'],
-  '定海园': ['定海园'],
-  '屈庄': ['屈庄'],
-  '老观里': ['老观里'],
-  '二合庄': ['二合庄'],
-  '沙河高教园': ['沙河高教园'],
-  '龙泽': ['龙泽'],
-  '回龙观西大街': ['回龙观西大街'],
-  '文华路': ['文华路'],
-  '上地软件园': ['上地软件园'],
-  '东北旺': ['东北旺'],
   '欢乐谷景区': ['欢乐谷景区', '欢乐谷'],
   '瑞合庄': ['瑞合庄', '瑞和庄'],
   '林萃桥': ['林萃桥', '林翠桥'],
   '通州北关': ['通州北关', '北关'],
-  '通州站': ['通州站', '通州'],
-  '马连洼': ['马连洼'],
+  '通州西站': ['通州西站', '通州西'],
+  '中仓站': ['中仓站', '中仓'],
+  '衙门口东': ['衙门口东', '衙门口东站'],
 };
 
 const RAILWAY_ADJACENT_STATIONS = new Set([
@@ -167,6 +78,16 @@ const RAILWAY_ADJACENT_STATIONS = new Set([
 
 function normalizeName(name: string): string {
   return name.replace(/\s+/g, '').replace(/（.*?）|\(.*?\)/g, '');
+}
+
+function colorDist(hexA: string, hexB: string): number {
+  const a = parseInt(hexA.replace('#', ''), 16);
+  const b = parseInt(hexB.replace('#', ''), 16);
+  return Math.hypot(
+    ((a >> 16) & 255) - ((b >> 16) & 255),
+    ((a >> 8) & 255) - ((b >> 8) & 255),
+    (a & 255) - (b & 255),
+  );
 }
 
 function polylineLength(pts: PdfPoint[]): number {
@@ -221,13 +142,19 @@ function slicePolyline(poly: PdfPoint[], s0: number, s1: number): PdfPoint[] {
     if (nextAcc >= start && acc <= end && segLen > 1e-6) {
       if (out.length === 0) {
         const t = Math.max(0, Math.min(1, (start - acc) / segLen));
-        out.push({ x: +(a.x + (b.x - a.x) * t).toFixed(2), y: +(a.y + (b.y - a.y) * t).toFixed(2) });
+        out.push({
+          x: +(a.x + (b.x - a.x) * t).toFixed(2),
+          y: +(a.y + (b.y - a.y) * t).toFixed(2),
+        });
       }
       if (nextAcc < end) {
         out.push({ x: +b.x.toFixed(2), y: +b.y.toFixed(2) });
       } else {
         const t = Math.max(0, Math.min(1, (end - acc) / segLen));
-        out.push({ x: +(a.x + (b.x - a.x) * t).toFixed(2), y: +(a.y + (b.y - a.y) * t).toFixed(2) });
+        out.push({
+          x: +(a.x + (b.x - a.x) * t).toFixed(2),
+          y: +(a.y + (b.y - a.y) * t).toFixed(2),
+        });
         break;
       }
     }
@@ -237,8 +164,7 @@ function slicePolyline(poly: PdfPoint[], s0: number, s1: number): PdfPoint[] {
   return out;
 }
 
-// Simplify redundant near-collinear points while keeping sharp corners & smooth fillets
-function simplifyPolyline(pts: PdfPoint[], eps = 0.45): PdfPoint[] {
+function simplifyPolyline(pts: PdfPoint[], eps = 0.14): PdfPoint[] {
   if (pts.length <= 2) return pts;
   const keep = new Uint8Array(pts.length);
   keep[0] = 1;
@@ -272,10 +198,9 @@ function simplifyPolyline(pts: PdfPoint[], eps = 0.45): PdfPoint[] {
   return pts.filter((_, i) => keep[i] === 1);
 }
 
-// Merge contiguous track strokes of the same color into longest continuous chains
 function mergeColorPolylines(paths: PdfStrokePath[], targetHex: string): PdfPoint[][] {
   const matching = paths
-    .filter((p) => p.color === targetHex && p.width >= 2.5 && p.points.length >= 2)
+    .filter((p) => colorDist(p.color, targetHex) < 12 && p.width >= 2.5 && p.points.length >= 2)
     .map((p) => p.points.map((pt) => ({ ...pt })));
   if (matching.length <= 1) return matching;
 
@@ -291,7 +216,7 @@ function mergeColorPolylines(paths: PdfStrokePath[], targetHex: string): PdfPoin
         const a1 = a[a.length - 1];
         const b0 = b[0];
         const b1 = b[b.length - 1];
-        const tol = 3.5;
+        const tol = 4.0;
         if (Math.hypot(a1.x - b0.x, a1.y - b0.y) < tol) {
           chains[i] = [...a, ...b.slice(1)];
           chains.splice(j, 1);
@@ -316,7 +241,6 @@ function mergeColorPolylines(paths: PdfStrokePath[], targetHex: string): PdfPoin
 }
 
 function readZipEntry(zipBuf: Buffer, targetName: string): string | null {
-  // Minimal ZIP local-header / EOCD reader for pure-Node XLSX parsing (zero deps)
   let eocd = -1;
   for (let i = zipBuf.length - 22; i >= Math.max(0, zipBuf.length - 65557); i--) {
     if (zipBuf.readUInt32LE(i) === 0x06054b50) {
@@ -362,12 +286,10 @@ function loadExcelSegmentDurations(xlsxPath: string): Map<string, { exactSec: nu
     const tParts = [...si[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((m) => m[1]);
     sst.push(tParts.join(''));
   }
-
   const relMap = new Map<string, string>();
   for (const r of relsXml.matchAll(/Id="([^"]+)"[^>]*Target="([^"]+)"/g)) {
     relMap.set(r[1], 'xl/' + r[2].replace(/^\//, ''));
   }
-
   for (const sh of wbXml.matchAll(/<sheet[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"/g)) {
     const sheetName = sh[1];
     if (sheetName === 'Main' || sheetName === '市郊铁路') continue;
@@ -375,18 +297,14 @@ function loadExcelSegmentDurations(xlsxPath: string): Map<string, { exactSec: nu
     if (!target) continue;
     const xml = readZipEntry(zbuf, target);
     if (!xml) continue;
-
     let prevName = '';
     for (const rowM of xml.matchAll(/<row[^>]*r="(\d+)"[^>]*>([\s\S]*?)<\/row>/g)) {
-      const rnum = Number(rowM[1]);
-      if (rnum < 8) continue;
+      if (Number(rowM[1]) < 8) continue;
       const cells: Record<string, string> = {};
       for (const cM of rowM[2].matchAll(/<c[^>]*r="([A-Z]+)\d+"([^>]*)>([\s\S]*?)<\/c>/g)) {
-        const col = cM[1];
-        const attrs = cM[2];
         const vM = cM[3].match(/<v>([\s\S]*?)<\/v>/);
         if (!vM) continue;
-        cells[col] = /t="s"/.test(attrs) ? (sst[Number(vM[1])] ?? '') : vM[1];
+        cells[cM[1]] = /t="s"/.test(cM[2]) ? (sst[Number(vM[1])] ?? '') : vM[1];
       }
       const stName = (cells['D'] ?? '').trim();
       if (!stName || /^[\d.\-]+$/.test(stName)) continue;
@@ -414,101 +332,53 @@ function loadExcelSegmentDurations(xlsxPath: string): Map<string, { exactSec: nu
   return result;
 }
 
+function labelCenter(l: PdfTextItem): { cx: number; cy: number } {
+  const sz = l.size || 8;
+  if (l.vertical) {
+    return { cx: l.x, cy: l.y + (l.text.length * sz) * 0.45 };
+  }
+  return { cx: l.x + (l.text.length * sz) * 0.5, cy: l.y - sz * 0.35 };
+}
+
 function main() {
-  console.log('1. Extracting vector geometry & labels from source/BJMINI.ai...');
+  const LINE_META = JSON.parse(fs.readFileSync('data/lines.config.json', 'utf8')) as LineStyleMeta[];
+  const SUBURBAN_LINES = JSON.parse(
+    fs.readFileSync('data/suburban.json', 'utf8'),
+  ) as Record<string, Array<{ name: string; durMin: number; distM: number }>>;
+  const STATION_OVERRIDES = fs.existsSync('data/station-overrides.json')
+    ? (JSON.parse(fs.readFileSync('data/station-overrides.json', 'utf8')) as Record<string, { x: number; y: number }>)
+    : {};
+
+  console.log('1. Extracting BJMINI.ai geometry, markers & labels...');
   const ai = extractBjminiAi('source/BJMINI.ai');
   const excelDurations = loadExcelSegmentDurations('source/北京地铁时间数据库.xlsx');
-  console.log(
-    `   Canvas: ${ai.width}x${ai.height} (crop H=${ai.mapCropHeight}), tracks=${ai.tracks.length}, markers=${ai.stationMarkers.length}, labels=${ai.labels.length}, vTransfers=${ai.virtualTransfers.length}, excelSegs=${excelDurations.size / 2}`,
-  );
 
-  // Filter Chinese labels inside map crop area
   const zhLabels = ai.labels.filter(
     (l) => /[\u4e00-\u9fff]/.test(l.text) && l.y < ai.mapCropHeight,
   );
   const enLabels = ai.labels.filter(
     (l) => !/[\u4e00-\u9fff]/.test(l.text) && l.y < ai.mapCropHeight,
   );
+  const mapMarkers = ai.stationMarkers.filter((m) => m.y < ai.mapCropHeight);
 
-  // Associate each Chinese label with a unique nearest station marker (1-to-1 greedy by distance)
-  const labelByName = new Map<string, Array<{
-    text: string;
-    lx: number;
-    ly: number;
-    size: number;
-    color: string;
-    vertical: boolean;
-    mx: number;
-    my: number;
-    kind: 'metro_normal' | 'metro_transfer' | 'suburban';
-    dist: number;
-    enText?: string;
-    enX?: number;
-    enY?: number;
-    enSize?: number;
-  }>>();
-
-  const candidatePairs: Array<{
-    lblIdx: number;
-    mkIdx: number;
-    dist: number;
-  }> = [];
-  for (let li = 0; li < zhLabels.length; li++) {
-    const lbl = zhLabels[li];
-    for (let mi = 0; mi < ai.stationMarkers.length; mi++) {
-      const mk = ai.stationMarkers[mi];
-      if (mk.y >= ai.mapCropHeight) continue;
-      const d = Math.hypot(mk.x - lbl.x, mk.y - lbl.y);
-      if (d <= 65) candidatePairs.push({ lblIdx: li, mkIdx: mi, dist: d });
-    }
+  // Pre-merge track polylines per line code for exact line-membership scoring!
+  const chainsByLine = new Map<string, PdfPoint[][]>();
+  const lineMetaByCode = new Map<string, LineStyleMeta>();
+  for (const meta of LINE_META) {
+    lineMetaByCode.set(meta.code, meta);
+    chainsByLine.set(meta.code, mergeColorPolylines(ai.tracks, meta.aiColor));
   }
-  candidatePairs.sort((a, b) => a.dist - b.dist);
 
-  const usedLabels = new Uint8Array(zhLabels.length);
-  const usedMarkers = new Uint8Array(ai.stationMarkers.length);
-
-  for (const pair of candidatePairs) {
-    if (usedLabels[pair.lblIdx] || usedMarkers[pair.mkIdx]) continue;
-    usedLabels[pair.lblIdx] = 1;
-    usedMarkers[pair.mkIdx] = 1;
-    const lbl = zhLabels[pair.lblIdx];
-    const mk = ai.stationMarkers[pair.mkIdx];
-
-    // Find closest English subtitle near this Chinese label (preferring right below it)
-    let bestEn: (typeof enLabels)[number] | undefined;
-    let bestEnScore = 32;
-    for (const en of enLabels) {
-      const dx = Math.abs(en.x - lbl.x);
-      const dy = en.y - lbl.y;
-      if (dy >= -4 && dy <= 16 && dx < 28) {
-        const sc = Math.hypot(dx * 0.8, Math.abs(dy - 5));
-        if (sc < bestEnScore) {
-          bestEnScore = sc;
-          bestEn = en;
-        }
-      }
+  const distToLineTrack = (pt: PdfPoint, lineCode: string): number => {
+    const chains = chainsByLine.get(lineCode);
+    if (!chains || chains.length === 0) return 999;
+    let best = Infinity;
+    for (const c of chains) {
+      const d = projectPointToPolyline(pt, c).dist;
+      if (d < best) best = d;
     }
-
-    const norm = normalizeName(lbl.text);
-    const list = labelByName.get(norm) ?? [];
-    list.push({
-      text: lbl.text,
-      lx: lbl.x,
-      ly: lbl.y,
-      size: lbl.size,
-      color: lbl.color,
-      vertical: lbl.vertical,
-      mx: mk.x,
-      my: mk.y,
-      kind: mk.kind,
-      dist: pair.dist,
-      enText: bestEn?.text,
-      enX: bestEn?.x,
-      enY: bestEn?.y,
-      enSize: bestEn?.size,
-    });
-    labelByName.set(norm, list);
-  }
+    return best;
+  };
 
   // Load BST lines & metadata
   const bstDir = '.cache/bst';
@@ -525,7 +395,83 @@ function main() {
     }
   }
 
-  // Build canonical station table
+  // Collect ordered station sequences per line & determine canonical station -> lines[] membership FIRST!
+  const lineStationSeqs = new Map<
+    string,
+    Array<{ name: string; distM: number; durSec: number }>
+  >();
+
+  interface CanonicalStationSpec {
+    key: string;
+    name: string;
+    isSuburban: boolean;
+    lines: string[];
+  }
+  const specMap = new Map<string, CanonicalStationSpec>();
+  const orderedSpecs: CanonicalStationSpec[] = [];
+
+  for (const meta of LINE_META) {
+    const isSub = meta.style === 'suburban_double';
+    let seq: Array<{ name: string; distM: number; durSec: number }> = [];
+    if (meta.bstFile && bstLines.has(meta.code)) {
+      const bst = bstLines.get(meta.code)!;
+      const speedMps = ((bst.design_speed ?? 80) * 0.48 * 1000) / 3600;
+      seq = bst.stations.map((s, idx) => {
+        const distM = idx === 0 ? 0 : (s.dist ?? 1400);
+        const estSec = idx === 0 ? 0 : Math.max(90, Math.round(distM / speedMps + 32));
+        return { name: s.name, distM, durSec: estSec };
+      });
+    } else if (SUBURBAN_LINES[meta.code]) {
+      seq = SUBURBAN_LINES[meta.code].map((s) => ({
+        name: s.name,
+        distM: s.distM,
+        durSec: s.durMin * 60,
+      }));
+    }
+    lineStationSeqs.set(meta.code, seq);
+
+    for (const item of seq) {
+      const key = isSub ? `SR:${item.name}` : item.name;
+      let sp = specMap.get(key);
+      if (!sp) {
+        sp = { key, name: item.name, isSuburban: isSub, lines: [] };
+        specMap.set(key, sp);
+        orderedSpecs.push(sp);
+      }
+      if (!sp.lines.includes(meta.code)) sp.lines.push(meta.code);
+    }
+  }
+
+  // Index Chinese labels by normalized name
+  const labelsByNorm = new Map<string, PdfTextItem[]>();
+  for (const l of zhLabels) {
+    const n = normalizeName(l.text);
+    const arr = labelsByNorm.get(n) ?? [];
+    arr.push(l);
+    labelsByNorm.set(n, arr);
+  }
+
+  const findLabelsForStation = (rawName: string): PdfTextItem[] => {
+    const cands = [rawName, ...(NAME_ALIASES[rawName] ?? [])];
+    const normBase = normalizeName(rawName);
+    cands.push(normBase);
+    if (normBase.endsWith('站')) cands.push(normBase.slice(0, -1));
+    else cands.push(normBase + '站');
+
+    const hits: PdfTextItem[] = [];
+    const seen = new Set<PdfTextItem>();
+    for (const c of cands) {
+      for (const l of labelsByNorm.get(normalizeName(c)) ?? []) {
+        if (!seen.has(l)) {
+          seen.add(l);
+          hits.push(l);
+        }
+      }
+    }
+    return hits;
+  };
+
+  // === Strict Multi-Constraint Marker Matcher (Type + Track Color/Proximity + Label Visual Center) ===
   interface OutputStation {
     id: number;
     name: string;
@@ -553,135 +499,189 @@ function main() {
     };
   }
 
-  const stationByName = new Map<string, OutputStation>();
-  const stations: OutputStation[] = [];
-  const unmatchedNames = new Set<string>();
+  interface MatchCandidate {
+    specIdx: number;
+    mkIdx: number;
+    lbl: PdfTextItem;
+    score: number;
+  }
 
-  const findLabelMatch = (rawName: string, isSuburban: boolean) => {
-    const candidates = [rawName, ...(NAME_ALIASES[rawName] ?? [])];
-    if (rawName.endsWith('站')) candidates.push(rawName.slice(0, -1));
-    else candidates.push(rawName + '站');
+  const allCands: MatchCandidate[] = [];
 
-    for (const c of candidates) {
-      const hits = labelByName.get(normalizeName(c));
-      if (hits && hits.length > 0) {
-        if (isSuburban) {
-          const subHit = hits.find((h) => h.kind === 'suburban');
-          if (subHit) return subHit;
+  for (let si = 0; si < orderedSpecs.length; si++) {
+    const spec = orderedSpecs[si];
+    const lbls = findLabelsForStation(spec.name);
+    if (lbls.length === 0) continue;
+
+    const isTransferSpec = !spec.isSuburban && spec.lines.length >= 2;
+    const primaryMeta = lineMetaByCode.get(spec.lines[0]);
+
+    for (const lbl of lbls) {
+      const lc = labelCenter(lbl);
+      for (let mi = 0; mi < mapMarkers.length; mi++) {
+        const mk = mapMarkers[mi];
+
+        // 1. Strict Suburban <-> MC7 hexagon separation (NEVER lets 八里桥 steal 通州西站!)
+        if (spec.isSuburban && mk.kind !== 'suburban') continue;
+        if (!spec.isSuburban && mk.kind === 'suburban') continue;
+
+        const dCenter = Math.hypot(mk.x - lc.cx, mk.y - lc.cy);
+        const dLeft = Math.hypot(mk.x - lbl.x, mk.y - lbl.y);
+        const dLabel = Math.min(dCenter, dLeft * 0.92 + dCenter * 0.08);
+        if (dLabel > 72) continue;
+
+        // 2. Track proximity penalty (MUST lie on its own line(s)' MC6 track!)
+        let trackPenalty = 0;
+        if (!spec.isSuburban) {
+          let sumTrackD = 0;
+          let maxTrackD = 0;
+          for (const lcCode of spec.lines) {
+            const td = distToLineTrack(mk, lcCode);
+            sumTrackD += td;
+            if (td > maxTrackD) maxTrackD = td;
+          }
+          const avgTrackD = sumTrackD / spec.lines.length;
+          // Hard reject if marker isn't anywhere near the station's primary line track
+          if (avgTrackD > 26 && maxTrackD > 32) continue;
+          trackPenalty = avgTrackD * 3.2;
         } else {
-          const mHit = hits.find((h) => h.kind !== 'suburban');
-          if (mHit) return mHit;
+          const td = distToLineTrack(mk, spec.lines[0]);
+          trackPenalty = Math.min(td, 40) * 1.5;
         }
-        return hits[0];
+
+        // 3. Symbol Type + Exact Line Stroke Color matching!
+        let typePenalty = 0;
+        if (isTransferSpec) {
+          // Multi-line transfer station strongly prefers metro_transfer (r=7.5 black ring + twin blue arrows)
+          if (mk.kind === 'metro_transfer') typePenalty = -35;
+          else typePenalty = 45;
+        } else if (!spec.isSuburban) {
+          // Single-line station (including split virtual-transfer halves like 木樨地(1号线), 大钟寺(12号线))
+          if (mk.kind === 'metro_normal' && primaryMeta) {
+            const cDist = colorDist(mk.color, primaryMeta.aiColor);
+            if (cDist < 24) typePenalty = -30;
+            else if (cDist < 60) typePenalty = 5;
+            else typePenalty = 65; // Wrong line color (e.g. M16 olive F-exit for M1 red station!)
+          } else if (mk.kind === 'metro_transfer') {
+            typePenalty = 28;
+          }
+        }
+
+        const score = dLabel + trackPenalty + typePenalty;
+        allCands.push({ specIdx: si, mkIdx: mi, lbl, score });
       }
-    }
-    return undefined;
-  };
-
-  // Collect all lines and their station sequences
-  const lineStationSeqs = new Map<
-    string,
-    Array<{ name: string; distM: number; durSec: number }>
-  >();
-
-  for (const meta of LINE_META) {
-    if (meta.bstFile && bstLines.has(meta.code)) {
-      const bst = bstLines.get(meta.code)!;
-      const speedMps = ((bst.design_speed ?? 80) * 0.48 * 1000) / 3600;
-      const seq = bst.stations.map((s, idx) => {
-        const distM = idx === 0 ? 0 : (s.dist ?? 1400);
-        const estSec = idx === 0 ? 0 : Math.max(90, Math.round(distM / speedMps + 32));
-        return { name: s.name, distM, durSec: estSec };
-      });
-      lineStationSeqs.set(meta.code, seq);
-    } else if (SUBURBAN_LINES[meta.code]) {
-      lineStationSeqs.set(
-        meta.code,
-        SUBURBAN_LINES[meta.code].map((s) => ({
-          name: s.name,
-          distM: s.distM,
-          durSec: s.durMin * 60,
-        })),
-      );
     }
   }
 
-  // First pass: place all stations that match BJMINI.ai labels
-  for (const meta of LINE_META) {
-    const seq = lineStationSeqs.get(meta.code);
-    if (!seq) continue;
-    const isSuburban = meta.style === 'suburban_double';
-    for (const item of seq) {
-      const key = isSuburban ? `SR:${item.name}` : item.name;
-      let st = stationByName.get(key);
-      if (!st) {
-        const hit = findLabelMatch(item.name, isSuburban);
-        if (!hit) {
-          unmatchedNames.add(`${meta.code}:${item.name}`);
-          continue;
-        }
-        let symbolType: OutputStation['symbolType'] = isSuburban
-          ? 'suburban_station'
-          : hit.kind === 'metro_transfer'
-            ? 'metro_transfer'
-            : 'metro_normal';
-        if (!isSuburban && RAILWAY_ADJACENT_STATIONS.has(item.name)) {
-          symbolType = 'metro_near_railway';
-        }
-        st = {
-          id: stations.length,
-          name: item.name,
-          enName: hit.enText ?? '',
-          x: hit.mx,
-          y: hit.my,
-          symbolType,
-          lines: [],
-          label: {
-            x: hit.lx,
-            y: hit.ly,
-            dx: +(hit.lx - hit.mx).toFixed(1),
-            dy: +(hit.ly - hit.my).toFixed(1),
-            size: hit.size || 8,
-            color: hit.color,
-            vertical: hit.vertical,
-            enX: hit.enX,
-            enY: hit.enY,
-            enSize: hit.enSize,
-          },
-        };
-        stations.push(st);
-        stationByName.set(key, st);
-      }
-      if (!st.lines.includes(meta.code)) st.lines.push(meta.code);
-    }
+  allCands.sort((a, b) => a.score - b.score);
+
+  const assignedSpec = new Map<number, { mk: PdfStationMarker; lbl: PdfTextItem }>();
+  const usedMarkers = new Uint8Array(mapMarkers.length);
+
+  for (const c of allCands) {
+    if (assignedSpec.has(c.specIdx) || usedMarkers[c.mkIdx]) continue;
+    assignedSpec.set(c.specIdx, { mk: mapMarkers[c.mkIdx], lbl: c.lbl });
+    usedMarkers[c.mkIdx] = 1;
   }
 
-  // Second pass: interpolate any unmatched stations linearly between matched neighbors on their line
+  // Second pass for shared-marker stations (e.g. suburban stations sharing a hub like 怀柔北/雁栖湖)
+  for (const c of allCands) {
+    if (assignedSpec.has(c.specIdx)) continue;
+    assignedSpec.set(c.specIdx, { mk: mapMarkers[c.mkIdx], lbl: c.lbl });
+  }
+
+  const stations: OutputStation[] = [];
+  const stationByKey = new Map<string, OutputStation>();
+  const unmatchedKeys: string[] = [];
+
+  for (let si = 0; si < orderedSpecs.length; si++) {
+    const spec = orderedSpecs[si];
+    const override = STATION_OVERRIDES[spec.key];
+    const hit = assignedSpec.get(si);
+    if (!hit && !override) {
+      unmatchedKeys.push(spec.key);
+      continue;
+    }
+    const mkX = override ? override.x : hit!.mk.x;
+    const mkY = override ? override.y : hit!.mk.y;
+    const lblRef = hit?.lbl;
+
+    // Closest English subtitle below Chinese label
+    let bestEn: PdfTextItem | undefined;
+    let bestEnScore = 34;
+    if (lblRef) {
+      for (const en of enLabels) {
+        const dx = Math.abs(en.x - lblRef.x);
+        const dy = en.y - lblRef.y;
+        if (dy >= -4 && dy <= 16 && dx < 32) {
+          const sc = Math.hypot(dx * 0.8, Math.abs(dy - 5));
+          if (sc < bestEnScore) {
+            bestEnScore = sc;
+            bestEn = en;
+          }
+        }
+      }
+    }
+
+    let symbolType: OutputStation['symbolType'] = spec.isSuburban
+      ? 'suburban_station'
+      : hit?.mk.kind === 'metro_transfer'
+        ? 'metro_transfer'
+        : 'metro_normal';
+    if (!spec.isSuburban && RAILWAY_ADJACENT_STATIONS.has(spec.name)) {
+      symbolType = 'metro_near_railway';
+    }
+
+    const st: OutputStation = {
+      id: stations.length,
+      name: spec.name,
+      enName: bestEn?.text ?? '',
+      x: mkX,
+      y: mkY,
+      symbolType,
+      lines: [...spec.lines],
+      label: {
+        x: lblRef?.x ?? +(mkX + 8).toFixed(1),
+        y: lblRef?.y ?? +(mkY + 3).toFixed(1),
+        dx: lblRef ? +(lblRef.x - mkX).toFixed(1) : 8,
+        dy: lblRef ? +(lblRef.y - mkY).toFixed(1) : 3,
+        size: lblRef?.size || 8,
+        color: lblRef?.color ?? '#000000',
+        vertical: lblRef?.vertical ?? false,
+        enX: bestEn?.x,
+        enY: bestEn?.y,
+        enSize: bestEn?.size,
+      },
+    };
+    stations.push(st);
+    stationByKey.set(spec.key, st);
+  }
+
+  // Interpolate any rare unmatched station (e.g. closed/unlabeled stop) between matched line neighbors
   for (const meta of LINE_META) {
-    const seq = lineStationSeqs.get(meta.code);
-    if (!seq) continue;
-    const isSuburban = meta.style === 'suburban_double';
+    const seq = lineStationSeqs.get(meta.code) ?? [];
+    const isSub = meta.style === 'suburban_double';
     for (let i = 0; i < seq.length; i++) {
-      const key = isSuburban ? `SR:${seq[i].name}` : seq[i].name;
-      if (stationByName.has(key)) continue;
+      const key = isSub ? `SR:${seq[i].name}` : seq[i].name;
+      if (stationByKey.has(key)) continue;
       let prevIdx = i - 1;
-      while (prevIdx >= 0 && !stationByName.has(isSuburban ? `SR:${seq[prevIdx].name}` : seq[prevIdx].name)) prevIdx--;
+      while (prevIdx >= 0 && !stationByKey.has(isSub ? `SR:${seq[prevIdx].name}` : seq[prevIdx].name)) prevIdx--;
       let nextIdx = i + 1;
-      while (nextIdx < seq.length && !stationByName.has(isSuburban ? `SR:${seq[nextIdx].name}` : seq[nextIdx].name)) nextIdx++;
+      while (nextIdx < seq.length && !stationByKey.has(isSub ? `SR:${seq[nextIdx].name}` : seq[nextIdx].name)) nextIdx++;
       let x = 1134;
       let y = 1060;
       if (prevIdx >= 0 && nextIdx < seq.length) {
-        const p = stationByName.get(isSuburban ? `SR:${seq[prevIdx].name}` : seq[prevIdx].name)!;
-        const n = stationByName.get(isSuburban ? `SR:${seq[nextIdx].name}` : seq[nextIdx].name)!;
+        const p = stationByKey.get(isSub ? `SR:${seq[prevIdx].name}` : seq[prevIdx].name)!;
+        const n = stationByKey.get(isSub ? `SR:${seq[nextIdx].name}` : seq[nextIdx].name)!;
         const t = (i - prevIdx) / (nextIdx - prevIdx);
         x = +(p.x + (n.x - p.x) * t).toFixed(2);
         y = +(p.y + (n.y - p.y) * t).toFixed(2);
       } else if (prevIdx >= 0) {
-        const p = stationByName.get(isSuburban ? `SR:${seq[prevIdx].name}` : seq[prevIdx].name)!;
+        const p = stationByKey.get(isSub ? `SR:${seq[prevIdx].name}` : seq[prevIdx].name)!;
         x = +(p.x + 28 * (i - prevIdx)).toFixed(2);
         y = p.y;
       } else if (nextIdx < seq.length) {
-        const n = stationByName.get(isSuburban ? `SR:${seq[nextIdx].name}` : seq[nextIdx].name)!;
+        const n = stationByKey.get(isSub ? `SR:${seq[nextIdx].name}` : seq[nextIdx].name)!;
         x = +(n.x - 28 * (nextIdx - i)).toFixed(2);
         y = n.y;
       }
@@ -691,24 +691,16 @@ function main() {
         enName: '',
         x,
         y,
-        symbolType: isSuburban ? 'suburban_station' : 'metro_normal',
+        symbolType: isSub ? 'suburban_station' : 'metro_normal',
         lines: [meta.code],
-        label: {
-          x: +(x + 8).toFixed(1),
-          y: +(y + 3).toFixed(1),
-          dx: 8,
-          dy: 3,
-          size: 8,
-          color: '#000000',
-          vertical: false,
-        },
+        label: { x: +(x + 8).toFixed(1), y: +(y + 3).toFixed(1), dx: 8, dy: 3, size: 8, color: '#000000', vertical: false },
       };
       stations.push(st);
-      stationByName.set(key, st);
+      stationByKey.set(key, st);
     }
   }
 
-  // Upgrade multi-line metro stations to transfer / long_transfer
+  // Directional transfers from metadata.json5
   const bstNameToCode = new Map<string, string>();
   for (const meta of LINE_META) {
     if (meta.bstFile && bstLines.has(meta.code)) {
@@ -719,31 +711,28 @@ function main() {
 
   interface OutputTransfer {
     stationId: number;
+    toStationId?: number;
     fromLine: string;
     toLine: string;
     walkSec: number;
     distanceM: number;
     isLong: boolean;
     isVirtual: boolean;
-    toStationId?: number;
   }
   const transfers: OutputTransfer[] = [];
   const longTransferStationIds = new Set<number>();
 
   if (metadata.transfers) {
     for (const [stName, rules] of Object.entries(metadata.transfers)) {
-      const st = stationByName.get(stName);
+      const st = stationByKey.get(stName);
       if (!st) continue;
-      // Deduplicate by (fromLine, toLine), keeping default/non-conditional rule or median
       const byPair = new Map<string, BstTransferRule>();
       for (const r of rules) {
         const f = bstNameToCode.get(r.from);
         const t = bstNameToCode.get(r.to);
         if (!f || !t || f === t) continue;
         const pk = `${f}->${t}`;
-        if (!byPair.has(pk) || !r.apply_time) {
-          byPair.set(pk, r);
-        }
+        if (!byPair.has(pk) || !r.apply_time) byPair.set(pk, r);
       }
       for (const [pk, r] of byPair) {
         const [fromLine, toLine] = pk.split('->');
@@ -766,14 +755,11 @@ function main() {
 
   for (const st of stations) {
     if (st.symbolType === 'suburban_station') continue;
-    if (longTransferStationIds.has(st.id)) {
-      st.symbolType = 'metro_long_transfer';
-    } else if (st.lines.length >= 2 && st.symbolType === 'metro_normal') {
-      st.symbolType = 'metro_transfer';
-    }
+    if (longTransferStationIds.has(st.id)) st.symbolType = 'metro_long_transfer';
+    else if (st.lines.length >= 2 && st.symbolType === 'metro_normal') st.symbolType = 'metro_transfer';
   }
 
-  // Extract virtual transfer dashed connectors from MC8
+  // Virtual transfer links from MC8 (e.g. 木樨地 1↔16, 大钟寺 12↔13, 复兴门/太平桥, etc.)
   interface VirtualTransferLink {
     fromStationId: number;
     toStationId: number;
@@ -800,12 +786,12 @@ function main() {
     };
     const a = nearest(pStart);
     const b = nearest(pEnd);
-    if (a.st.id !== b.st.id && a.dist < 65 && b.dist < 65) {
+    if (a.st.id !== b.st.id && a.dist < 30 && b.dist < 30) {
       virtualLinks.push({
         fromStationId: a.st.id,
         toStationId: b.st.id,
         points: [a.st.x, a.st.y, b.st.x, b.st.y],
-        walkSec: 480,
+        walkSec: 600,
       });
       for (const fl of a.st.lines) {
         for (const tl of b.st.lines) {
@@ -814,8 +800,8 @@ function main() {
             toStationId: b.st.id,
             fromLine: fl,
             toLine: tl,
-            walkSec: 480,
-            distanceM: 320,
+            walkSec: 600,
+            distanceM: 360,
             isLong: true,
             isVirtual: true,
           });
@@ -824,8 +810,8 @@ function main() {
             toStationId: a.st.id,
             fromLine: tl,
             toLine: fl,
-            walkSec: 480,
-            distanceM: 320,
+            walkSec: 600,
+            distanceM: 360,
             isLong: true,
             isVirtual: true,
           });
@@ -834,42 +820,40 @@ function main() {
     }
   }
 
-  // Build TrackEdges by slicing actual BJMINI.ai MC6 polylines between consecutive stations
+  // Slice exact BJMINI.ai polylines between consecutive stations
   interface OutputEdge {
     id: number;
     lineCode: string;
     fromStationId: number;
     toStationId: number;
-    waypoints: number[]; // flat [x0, y0, x1, y1, ...]
+    waypoints: number[];
     arcLength: number;
     distanceMeters: number;
     nominalDurationSec: number;
     displayMin: number;
     style: LineStyleMeta['style'];
   }
-
   const edges: OutputEdge[] = [];
-  let slicedFromAiCount = 0;
-  let straightFallbackCount = 0;
+  let slicedCount = 0;
+  let fallbackCount = 0;
 
   for (const meta of LINE_META) {
-    const seq = lineStationSeqs.get(meta.code);
-    if (!seq || seq.length < 2) continue;
-    const isSuburban = meta.style === 'suburban_double';
-    const chains = mergeColorPolylines(ai.tracks, meta.aiColor);
+    const seq = lineStationSeqs.get(meta.code) ?? [];
+    if (seq.length < 2) continue;
+    const isSub = meta.style === 'suburban_double';
+    const chains = chainsByLine.get(meta.code) ?? [];
 
     const pairs: Array<[number, number, number, number]> = [];
     for (let i = 1; i < seq.length; i++) {
-      const a = stationByName.get(isSuburban ? `SR:${seq[i - 1].name}` : seq[i - 1].name)!;
-      const b = stationByName.get(isSuburban ? `SR:${seq[i].name}` : seq[i].name)!;
+      const a = stationByKey.get(isSub ? `SR:${seq[i - 1].name}` : seq[i - 1].name)!;
+      const b = stationByKey.get(isSub ? `SR:${seq[i].name}` : seq[i].name)!;
       pairs.push([a.id, b.id, seq[i].distM, seq[i].durSec]);
     }
     if (meta.isLoop && seq.length > 2) {
-      const last = stationByName.get(seq[seq.length - 1].name)!;
-      const first = stationByName.get(seq[0].name)!;
+      const last = stationByKey.get(seq[seq.length - 1].name)!;
+      const first = stationByKey.get(seq[0].name)!;
       const bst = bstLines.get(meta.code);
-      const loopDist = bst?.stations[0]?.dist ?? 1300;
-      pairs.push([last.id, first.id, loopDist, 150]);
+      pairs.push([last.id, first.id, bst?.stations[0]?.dist ?? 1300, 150]);
     }
 
     for (const [fromId, toId, distM, durSec] of pairs) {
@@ -886,14 +870,13 @@ function main() {
         if (projA.dist < 22 && projB.dist < 22) {
           const sliced = slicePolyline(chain, projA.s, projB.s);
           const sLen = polylineLength(sliced);
-          // Guard against wrong wrap-around on loop lines (M2/M10)
           if (sliced.length >= 2 && sLen <= Math.max(chordDist * 2.2, chordDist + 65)) {
             const score = projA.dist + projB.dist + Math.abs(sLen - chordDist) * 0.1;
             if (score < bestScore) {
               bestScore = score;
               chosenPts = [
                 { x: stA.x, y: stA.y },
-                ...simplifyPolyline(sliced, 0.12).slice(1, -1),
+                ...simplifyPolyline(sliced, 0.14).slice(1, -1),
                 { x: stB.x, y: stB.y },
               ];
             }
@@ -901,10 +884,9 @@ function main() {
         }
       }
 
-      if (chosenPts && chosenPts.length >= 2) {
-        slicedFromAiCount++;
-      } else {
-        straightFallbackCount++;
+      if (chosenPts && chosenPts.length >= 2) slicedCount++;
+      else {
+        fallbackCount++;
         chosenPts = [
           { x: stA.x, y: stA.y },
           { x: stB.x, y: stB.y },
@@ -914,13 +896,9 @@ function main() {
       const arcLen = +polylineLength(chosenPts).toFixed(2);
       const flat: number[] = [];
       for (const p of chosenPts) flat.push(+p.x.toFixed(1), +p.y.toFixed(1));
-      const excelHit = excelDurations.get(
-        `${normalizeName(stA.name)}|${normalizeName(stB.name)}`,
-      );
+      const excelHit = excelDurations.get(`${normalizeName(stA.name)}|${normalizeName(stB.name)}`);
       const finalDurSec = excelHit ? excelHit.exactSec : durSec;
-      const displayMin = excelHit
-        ? excelHit.smoothMin
-        : Math.max(1, Math.round(durSec / 60));
+      const displayMin = excelHit ? excelHit.smoothMin : Math.max(1, Math.round(durSec / 60));
 
       edges.push({
         id: edges.length,
@@ -937,13 +915,39 @@ function main() {
     }
   }
 
-  // Output public/data/network.json
+  // Automated Zig-Zag Audit across ALL 32 lines!
+  const zigzags: string[] = [];
+  const edgesByLine = new Map<string, OutputEdge[]>();
+  for (const e of edges) {
+    const arr = edgesByLine.get(e.lineCode) ?? [];
+    arr.push(e);
+    edgesByLine.set(e.lineCode, arr);
+  }
+  for (const [lc, list] of edgesByLine) {
+    for (let i = 1; i < list.length; i++) {
+      const a = list[i - 1];
+      const b = list[i];
+      if (a.toStationId !== b.fromStationId) continue;
+      const p0 = stations[a.fromStationId];
+      const p1 = stations[a.toStationId];
+      const p2 = stations[b.toStationId];
+      const v1x = p1.x - p0.x;
+      const v1y = p1.y - p0.y;
+      const v2x = p2.x - p1.x;
+      const v2y = p2.y - p1.y;
+      const l1 = Math.hypot(v1x, v1y);
+      const l2 = Math.hypot(v2x, v2y);
+      if (l1 < 1 || l2 < 1) continue;
+      const cos = (v1x * v2x + v1y * v2y) / (l1 * l2);
+      if (cos < -0.55) {
+        zigzags.push(`${lc}: ${p0.name} -> ${p1.name} -> ${p2.name} (cos=${cos.toFixed(2)})`);
+      }
+    }
+  }
+
   const output = {
     version: '2.1.2612.1',
-    bounds: {
-      width: ai.width,
-      height: ai.mapCropHeight,
-    },
+    bounds: { width: ai.width, height: ai.mapCropHeight },
     lines: LINE_META.map((m) => ({
       code: m.code,
       name: m.name,
@@ -961,22 +965,25 @@ function main() {
   };
 
   fs.mkdirSync('public/data', { recursive: true });
-  const outPath = 'public/data/network.json';
   const jsonStr = JSON.stringify(output);
-  fs.writeFileSync(outPath, jsonStr);
-  const gzBytes = zlib.gzipSync(jsonStr).length;
+  fs.writeFileSync('public/data/network.json', jsonStr);
+  const gz = zlib.gzipSync(jsonStr).length;
 
-  console.log('\n=== Network Build Report ===');
-  console.log(`Lines: ${output.lines.length}`);
-  console.log(`Stations: ${stations.length} (unmatched interpolated: ${unmatchedNames.size})`);
-  if (unmatchedNames.size > 0) {
-    console.log('  Unmatched sample:', [...unmatchedNames].slice(0, 20));
+  console.log('\n=== Network Build & Integrity Report ===');
+  console.log(`Lines: ${output.lines.length} | Stations: ${stations.length} (interpolated: ${unmatchedKeys.length})`);
+  if (unmatchedKeys.length) console.log('  Interpolated:', unmatchedKeys);
+  console.log(`Edges: ${edges.length} (sliced: ${slicedCount}, fallback: ${fallbackCount})`);
+  console.log(`Transfers: ${transfers.length} (long hubs: ${longTransferStationIds.size}, virtual links: ${virtualLinks.length})`);
+  console.log(`Zig-zag anomalies: ${zigzags.length}`);
+  for (const z of zigzags) console.log('  !', z);
+  console.log(`Output: public/data/network.json (${(jsonStr.length / 1024).toFixed(1)} KB raw, ${(gz / 1024).toFixed(1)} KB gzip)`);
+
+  // Print spot-check coordinates for all stations reported by user!
+  console.log('\n=== Spot-Check Reported Stations ===');
+  for (const q of ['木樨地(1号线)', '木樨地(16号线)', '南礼士路', '复兴门', '大钟寺(12号线)', '大钟寺(13号线)', '蓟门桥', '北太平庄', 'SR:通州西站', '八里桥', 'SR:北京西站']) {
+    const s = stationByKey.get(q);
+    console.log(`  ${q.padEnd(14)} -> ${s ? `(${s.x}, ${s.y}) [${s.symbolType}]` : 'MISSING'}`);
   }
-  console.log(
-    `Edges: ${edges.length} (sliced from BJMINI.ai: ${slicedFromAiCount}, chord fallback: ${straightFallbackCount})`,
-  );
-  console.log(`Transfers: ${transfers.length} (long-transfer stations: ${longTransferStationIds.size}, virtual links: ${virtualLinks.length})`);
-  console.log(`Output: ${outPath} (${(jsonStr.length / 1024).toFixed(1)} KB raw, ${(gzBytes / 1024).toFixed(1)} KB gzip)`);
 }
 
 main();

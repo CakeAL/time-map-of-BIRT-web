@@ -1,0 +1,36 @@
+{
+  "SR_S1": [
+    { "name": "良乡站", "durMin": 0, "distM": 0 },
+    { "name": "房山东站", "durMin": 8, "distM": 7200 },
+    { "name": "后吕村站", "durMin": 12, "distM": 11800 },
+    { "name": "衙门口东", "durMin": 8, "distM": 6400 },
+    { "name": "北京西站", "durMin": 10, "distM": 8200 },
+    { "name": "北京站", "durMin": 15, "distM": 9200 },
+    { "name": "北京东站", "durMin": 10, "distM": 4800 },
+    { "name": "中仓站", "durMin": 12, "distM": 12500 },
+    { "name": "乔庄东站", "durMin": 8, "distM": 4200 }
+  ],
+  "SR_S2": [
+    { "name": "黄土店站", "durMin": 0, "distM": 0 },
+    { "name": "南口站", "durMin": 27, "distM": 29500 },
+    { "name": "八达岭站", "durMin": 55, "distM": 24500 },
+    { "name": "延庆站", "durMin": 20, "distM": 13600 }
+  ],
+  "SR_S5": [
+    { "name": "北京北站", "durMin": 0, "distM": 0 },
+    { "name": "清河站", "durMin": 15, "distM": 11200 },
+    { "name": "昌平北站", "durMin": 25, "distM": 27500 },
+    { "name": "雁栖湖站", "durMin": 35, "distM": 38200 },
+    { "name": "怀柔北站", "durMin": 10, "distM": 10400 },
+    { "name": "黑山寺站", "durMin": 20, "distM": 16200 },
+    { "name": "古北口站", "durMin": 45, "distM": 41100 }
+  ],
+  "SR_S6": [
+    { "name": "通州西站", "durMin": 0, "distM": 0 },
+    { "name": "顺义站", "durMin": 25, "distM": 24200 },
+    { "name": "牛栏山站", "durMin": 10, "distM": 11800 },
+    { "name": "怀柔站", "durMin": 20, "distM": 17500 },
+    { "name": "雁栖湖站", "durMin": 10, "distM": 9200 },
+    { "name": "怀柔北站", "durMin": 10, "distM": 8800 }
+  ]
+}
