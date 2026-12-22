@@ -83,9 +83,12 @@ async function syncFromGitHub(repo: string, branch: string): Promise<number> {
 
 function reportUnregisteredLines() {
   if (!fs.existsSync(CONFIG_PATH) || !fs.existsSync(CACHE_DIR)) return;
-  const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) as { lines?: LineConfigEntry[] };
-  const known = new Set((raw.lines ?? []).map((l) => l.bstFile).filter(Boolean));
-  const ignored = new Set(['carriage_types.json5', 'fare_rules.json5']);
+  const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) as
+    | LineConfigEntry[]
+    | { lines?: LineConfigEntry[] };
+  const entries = Array.isArray(parsed) ? parsed : (parsed.lines ?? []);
+  const known = new Set(entries.map((l) => l.bstFile).filter(Boolean));
+  const ignored = new Set(['carriage_types.json5', 'fare_rules.json5', 'metadata.json5']);
   const diskFiles = fs.readdirSync(CACHE_DIR).filter((f) => f.endsWith('.json5'));
   const newFiles = diskFiles.filter((f) => !known.has(f) && !ignored.has(f));
   if (newFiles.length > 0) {
