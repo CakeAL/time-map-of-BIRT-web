@@ -161,10 +161,12 @@ export function decodeTimetableBinary(
     const start = tripStartSec[i];
     tripEndSec[i] = start + stopRelSec[stopOff + stLen - 1];
 
-    // Index departures for every non-terminus stop (for Railbox-style station timetable lookup)
-    const lastDepIdx = pat.isLoop ? stLen - 1 : stLen - 1;
+    // Index departures for every non-terminus, non-skipped stop (matches official Beijing Subway station timetables!)
+    const skipSet = pat.skipStationIds ? new Set(pat.skipStationIds) : null;
+    const lastDepIdx = stLen - 1;
     for (let s = 0; s < lastDepIdx; s++) {
       const stId = pat.stationIds[s];
+      if (skipSet?.has(stId)) continue;
       let byLine = stationIndex.get(stId);
       if (!byLine) {
         byLine = new Map();
@@ -180,14 +182,21 @@ export function decodeTimetableBinary(
         list = [];
         byDir.set(pat.direction, list);
       }
+      const hitsLoopCutoff =
+        pat.loopCutoffStopIdx !== undefined &&
+        pat.loopNextTerminusId !== undefined &&
+        s >= pat.loopCutoffStopIdx;
       list.push({
         tripIndex: i,
         patternId: pid,
         departSec: start + stopRelSec[stopOff + s],
-        isShortTurn: pat.isShortTurn,
+        isShortTurn: hitsLoopCutoff ? true : pat.isShortTurn,
         isExpress: pat.isExpress,
-        terminusStationId: pat.terminusStationId,
+        isLoop: hitsLoopCutoff ? false : pat.isLoop,
+        terminusStationId: hitsLoopCutoff ? pat.loopNextTerminusId! : pat.terminusStationId,
         planName: pat.planName,
+        skipStationIds: pat.skipStationIds,
+        stoppingTimes: pat.stoppingTimes,
       });
     }
   }
@@ -215,7 +224,7 @@ export function decodeTimetableBinary(
 
 export async function loadTimetableDataset(
   calendar: CalendarType,
-  versionKey = 'v2.1.2612.1',
+  versionKey = 'v2.2.2612.2',
 ): Promise<TimetableDataset> {
   const cacheKey = `tt_${calendar}_${versionKey}`;
   let buf = await readCachedBuffer(cacheKey);

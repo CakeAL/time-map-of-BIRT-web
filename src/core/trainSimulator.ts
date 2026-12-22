@@ -205,18 +205,31 @@ export class TrainSimulator {
           fromSt = stIds[sLo];
           toSt = stIds[sHi];
 
-          // Strict station dwell: when clock hits timetable timestamp, train is parked right on the station!
+          // Strict station dwell:
+          // - Express skipped stations: dwell = 0 (train glides non-stop through station!)
+          // - Overtaking/layover stations (stoppingTimes): dwell for full scheduled hold (e.g. 2 min at 常营)
+          // - Regular stops: brief platform dwell around exact timetable timestamp
           const segDur = Math.max(1, t1 - t0);
-          const dwell = Math.min(20, segDur * 0.22);
-          if (relNow - t0 <= dwell * 0.5) {
+          const skipFrom = pat.skipStationIds?.includes(fromSt) ?? false;
+          const skipTo = pat.skipStationIds?.includes(toSt) ?? false;
+          const dwellFrom = skipFrom ? 0 : Math.min(10, segDur * 0.11);
+          const extraToMin = pat.stoppingTimes?.[toSt] ?? 0;
+          const dwellTo = skipTo
+            ? 0
+            : extraToMin > 0
+              ? Math.min(extraToMin * 60, segDur * 0.72)
+              : Math.min(10, segDur * 0.11);
+
+          if (dwellFrom > 0 && relNow - t0 <= dwellFrom) {
             isStopped = true;
             this.sampleSegment(pat.lineCode, fromSt, toSt, 0);
-          } else if (t1 - relNow <= dwell * 0.5) {
+          } else if (dwellTo > 0 && t1 - relNow <= dwellTo) {
             isStopped = true;
             this.sampleSegment(pat.lineCode, fromSt, toSt, 1);
           } else {
-            const runU = (relNow - (t0 + dwell * 0.5)) / Math.max(1, segDur - dwell);
-            const smoothU = easeInOutCubic(Math.max(0, Math.min(1, runU)));
+            const runU = (relNow - (t0 + dwellFrom)) / Math.max(1, segDur - dwellFrom - dwellTo);
+            const uClamped = Math.max(0, Math.min(1, runU));
+            const smoothU = skipFrom && skipTo ? uClamped : easeInOutCubic(uClamped);
             this.sampleSegment(pat.lineCode, fromSt, toSt, smoothU);
           }
         }

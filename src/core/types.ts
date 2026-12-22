@@ -115,6 +115,10 @@ export interface CompiledPattern {
   isLoop: boolean;
   stationIds: number[];
   terminusStationId: number;
+  skipStationIds?: number[];
+  stoppingTimes?: Record<number, number>;
+  loopCutoffStopIdx?: number;
+  loopNextTerminusId?: number;
 }
 
 export type CalendarType = 'weekday' | 'weekend';
@@ -125,8 +129,11 @@ export interface StationDeparture {
   departSec: number;
   isShortTurn: boolean;
   isExpress: boolean;
+  isLoop: boolean;
   terminusStationId: number;
   planName: string;
+  skipStationIds?: number[];
+  stoppingTimes?: Record<number, number>;
 }
 
 export interface TimetableDataset {

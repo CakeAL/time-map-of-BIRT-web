@@ -53,15 +53,11 @@ function syncFromLocalDir(srcDir: string): number {
 async function syncFromGitHub(repo: string, branch: string): Promise<number> {
   const url = `https://codeload.github.com/${repo}/tar.gz/refs/heads/${branch}`;
   console.log(`Downloading ${url} ...`);
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch tarball (${res.status} ${res.statusText})`);
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bst-sync-'));
   const tarPath = path.join(tmpDir, 'bst.tar.gz');
   try {
-    fs.writeFileSync(tarPath, buf);
+    // Prefer curl so system HTTP/HTTPS proxy settings work seamlessly
+    execFileSync('curl', ['-fSL', '--max-time', '45', url, '-o', tarPath], { stdio: 'inherit' });
     execFileSync('tar', ['-xzf', tarPath, '-C', tmpDir], { stdio: 'inherit' });
     const topEntries = fs.readdirSync(tmpDir).filter((e) => e !== 'bst.tar.gz');
     if (topEntries.length === 0) {

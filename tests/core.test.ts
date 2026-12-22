@@ -80,7 +80,31 @@ describe('Beijing Rail Time Map core invariants', () => {
     expect([...l19Dirs!.keys()].length).toBeGreaterThanOrEqual(2);
     const northDeps = l19Dirs!.get('北行') ?? [];
     expect(northDeps.length).toBeGreaterThan(100);
-    expect(northDeps.some((d) => d.isShortTurn)).toBe(true);
+
+    // Official parity check: Line 10 Shilihe 内环 (loop next-lap terminus & full-loop distinction)
+    const shilihe = net.stations.find((s) => s.name === '十里河')!;
+    const bagou = net.stations.find((s) => s.name === '巴沟')!;
+    const chengshousi = net.stations.find((s) => s.name === '成寿寺')!;
+    const l10Deps = weekdayTt.stationIndex.get(shilihe.id)?.get('M10')?.get('内环') ?? [];
+    const dep0725 = l10Deps.find((d) => d.departSec === 7 * 3600 + 25 * 60);
+    const dep0822 = l10Deps.find((d) => d.departSec === 8 * 3600 + 22 * 60);
+    const dep0909 = l10Deps.find((d) => d.departSec === 9 * 3600 + 9 * 60);
+    expect(dep0725?.isShortTurn).toBe(false);
+    expect(dep0725?.isLoop).toBe(true);
+    expect(dep0822?.isShortTurn).toBe(true);
+    expect(dep0822?.terminusStationId).toBe(bagou.id);
+    expect(dep0909?.isShortTurn).toBe(true);
+    expect(dep0909?.terminusStationId).toBe(chengshousi.id);
+
+    // Official parity check: Line 6 Luyang 西行 (express 07:19, Changying 2-min layover 12:14, no phantom 08:00)
+    const luyang = net.stations.find((s) => s.name === '潞阳')!;
+    const changying = net.stations.find((s) => s.name === '常营')!;
+    const haidianWuluju = net.stations.find((s) => s.name === '海淀五路居')!;
+    const l6Deps = weekdayTt.stationIndex.get(luyang.id)?.get('M6')?.get('西行') ?? [];
+    expect(l6Deps.find((d) => d.departSec === 7 * 3600 + 19 * 60)?.isExpress).toBe(true);
+    expect(l6Deps.find((d) => d.departSec === 8 * 3600)).toBeUndefined();
+    expect(l6Deps.find((d) => d.departSec === 12 * 3600 + 14 * 60)?.stoppingTimes?.[changying.id]).toBe(2);
+    expect(l6Deps.find((d) => d.departSec === 22 * 3600 + 57 * 60)?.terminusStationId).toBe(haidianWuluju.id);
   });
 
   it('simulates live trains with exact station alignment at timetable timestamps and midnight wrap', () => {
