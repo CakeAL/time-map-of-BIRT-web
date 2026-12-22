@@ -1,0 +1,43 @@
+:root {
+  --font-display: 'SmileySans-Oblique', 'Noto Sans SC', sans-serif;
+  --font-sans: 'Noto Sans SC', 'Source Han Sans SC', system-ui, -apple-system, sans-serif;
+  --font-num: 'DINish', 'Barlow Semi Condensed', ui-monospace, monospace;
+
+  --surface-canvas: #f8f9fc;
+  --surface-bar: #0b173b;
+  --on-surface-bar: #eef2ff;
+  --m3-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --m3-easing-emphasized-decel: cubic-bezier(0.05, 0.7, 0.1, 1);
+}
+
+:root[data-theme='dark'] {
+  --surface-canvas: #0e131f;
+  --surface-bar: #081028;
+  --on-surface-bar: #e3e9ff;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface-canvas);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  touch-action: none;
+  user-select: none;
+}
+
+.tabular-nums {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
