@@ -325,7 +325,7 @@
     border: 1px solid rgba(173, 198, 255, 0.24);
   }
 
-  /* Left light blue-grey traditional Beijing window-grille lattice + "北京" calligraphy */
+  /* Authentic Left Light Blue-Grey Beijing Lattice extracted directly from BJMINI.ai MC0 */
   .brand-lattice-left {
     width: 134px;
     flex-shrink: 0;
@@ -334,14 +334,13 @@
     justify-content: center;
     padding: 4px 16px 4px 12px;
     border: 0;
-    border-right: 2px solid rgba(255, 255, 255, 0.55);
+    border-right: 2px solid rgba(255, 255, 255, 0.72);
     cursor: pointer;
-    background:
-      linear-gradient(135deg, rgba(16, 48, 108, 0.1) 25%, transparent 25%) -10px 0 / 20px 20px,
-      linear-gradient(225deg, rgba(16, 48, 108, 0.1) 25%, transparent 25%) -10px 0 / 20px 20px,
-      linear-gradient(315deg, rgba(16, 48, 108, 0.08) 25%, transparent 25%) 0 0 / 20px 20px,
-      linear-gradient(45deg, rgba(16, 48, 108, 0.08) 25%, transparent 25%) 0 0 / 20px 20px,
-      linear-gradient(180deg, #e2edf9 0%, #c8dcf2 100%);
+    background-color: #d6e6f6;
+    background-image: var(--bg-lattice-light);
+    background-size: auto 100%;
+    background-repeat: repeat-x;
+    background-position: left center;
     transition: filter 180ms var(--m3-easing-standard);
   }
 
@@ -356,22 +355,21 @@
     filter: drop-shadow(0 1px 2px rgba(10, 25, 68, 0.16));
   }
 
-  /* Right Deep-Indigo Beijing Lattice Main Control Strip */
+  /* Authentic Right Deep-Indigo Beijing Lattice extracted directly from BJMINI.ai MC0 */
   .dock-indigo-body {
     flex: 1;
     min-width: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 0 12px 0 26px;
+    gap: 8px;
+    padding: 0 12px 0 24px;
     color: var(--on-surface-bar);
-    background:
-      linear-gradient(135deg, rgba(116, 152, 232, 0.08) 25%, transparent 25%) -12px 0 / 24px 24px,
-      linear-gradient(225deg, rgba(116, 152, 232, 0.08) 25%, transparent 25%) -12px 0 / 24px 24px,
-      linear-gradient(315deg, rgba(116, 152, 232, 0.06) 25%, transparent 25%) 0 0 / 24px 24px,
-      linear-gradient(45deg, rgba(116, 152, 232, 0.06) 25%, transparent 25%) 0 0 / 24px 24px,
-      linear-gradient(135deg, #0a163a 0%, #102354 55%, #091331 100%);
+    background-color: #0b173b;
+    background-image: var(--bg-lattice-dark);
+    background-size: auto 100%;
+    background-repeat: repeat-x;
+    background-position: left center;
   }
 
   .title-block {
@@ -476,9 +474,10 @@
   .slider-group {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    width: clamp(138px, 14vw, 200px);
-    flex-shrink: 0;
+    gap: 5px;
+    width: clamp(106px, 11vw, 185px);
+    flex-shrink: 1;
+    min-width: 96px;
   }
 
   .slider-meta {
@@ -617,21 +616,27 @@
     display: none;
   }
 
-  @media (max-width: 1540px) {
+  @media (max-width: 1580px) {
     .desktop-dock.live-open .title-block {
       display: none;
     }
   }
 
-  @media (max-width: 1380px) {
+  @media (max-width: 1440px) {
     .desktop-dock.live-open .dock-btn {
-      width: 36px;
+      width: 34px;
+      height: 34px;
       padding: 0;
       justify-content: center;
     }
 
     .desktop-dock.live-open .dock-btn span {
       display: none;
+    }
+
+    .desktop-dock.live-open .dock-icon-btn {
+      width: 34px;
+      height: 34px;
     }
   }
 
@@ -715,9 +720,11 @@
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px));
-      background:
-        linear-gradient(135deg, rgba(116, 152, 232, 0.06) 25%, transparent 25%) 0 0 / 22px 22px,
-        linear-gradient(180deg, #0c1940 0%, #08122e 100%);
+      background-color: #0b173b;
+      background-image: var(--bg-lattice-dark);
+      background-size: auto 100%;
+      background-repeat: repeat-x;
+      background-position: center;
       border-top: 1px solid rgba(173, 198, 255, 0.2);
       box-shadow: 0 -8px 28px rgba(5, 10, 28, 0.3);
     }

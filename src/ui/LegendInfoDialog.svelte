@@ -1,9 +1,6 @@
 <script lang="ts">
   import { appState } from '../core/layerStore.svelte';
   import Icon from './Icon.svelte';
-  import { buildM3StyleVars } from './theme/m3Dynamic';
-
-  const m3Style = $derived(buildM3StyleVars('#0B173B', appState.darkMode));
 
   function close() {
     appState.showLegendDialog = false;
@@ -15,7 +12,6 @@
   <div class="dialog-backdrop" role="presentation" onclick={close}>
     <div
       class="legend-dialog"
-      style={m3Style}
       role="dialog"
       aria-modal="true"
       aria-label="图例示意与注意事项"
@@ -23,7 +19,7 @@
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.key === 'Escape' && close()}
     >
-      <!-- Authentic Figure 1 Hero Banner with extracted Beijing Calligraphy + BIRT Seal -->
+      <!-- Authentic Figure 1 Hero Banner with exact BJMINI.ai Lattice + Beijing Calligraphy + BIRT Seal -->
       <div class="hero-banner">
         <div class="hero-left">
           <img src="./assets/beijing-calligraphy.svg" alt="北京" class="hero-bj-svg" />
@@ -33,7 +29,9 @@
           <div>
             <h2>北京轨道交通时间图</h2>
             <p class="hero-sub">Time Map of Beijing Internal Railway Transit · v2.1.2612.1</p>
-            <p class="hero-credit">原作视觉设计 @西直门城楼 · CC BY-NC-SA 4.0</p>
+            <p class="hero-credit">
+              用时仅供参考，请预留出充足的时间以免耽误您的行程 · 原作者：@西直门城楼 · CC BY-NC-SA 4.0
+            </p>
           </div>
           <button class="hero-close" onclick={close} aria-label="关闭">
             <Icon name="close" size={20} />
@@ -41,61 +39,68 @@
         </div>
       </div>
 
+      <!-- Authentic Deep-Indigo Lattice Body faithfully matching BJMINI.ai MC0 -->
       <div class="dialog-body">
-        <section>
-          <h3>图例示意</h3>
-          <div class="legend-grid">
-            <div class="leg-item">
-              <svg viewBox="0 0 44 24"><line x1="4" y1="12" x2="40" y2="12" stroke="#BF2826" stroke-width="5" stroke-linecap="round"/></svg>
-              <span>地铁线路</span>
+        <section class="ai-section">
+          <div class="sec-head">
+            <img src="./assets/icon-scallop-ring.svg" alt="" class="sec-ring" />
+            <h3>图例示意</h3>
+          </div>
+          <div class="sec-divider"></div>
+
+          <!-- Exact 12-item Pure Vector Legend Grid extracted directly from BJMINI.ai MC0 -->
+          <div class="orig-legend-stage">
+            <img
+              src="./assets/legend-orig-grid.svg"
+              alt="原稿 12 项图例示意：地铁线路、地铁车站、临近火车站的地铁车站、地铁换乘车站、市郊铁路线路、快捷标识及其对应的标靶、区间用时、换乘时间长的地铁换乘站、地铁出站换乘及其用时、特定线路间长换乘的地铁换乘站、市郊铁路车站、凑整快捷标识及其对应的标靶"
+              class="orig-legend-svg"
+            />
+          </div>
+
+          <!-- Web Edition Live Train Legend Strip (matching original indigo aesthetic) -->
+          <div class="web-extra-legend">
+            <div class="extra-chip">
+              <svg viewBox="0 0 42 18"><rect x="6" y="3" width="30" height="12" rx="6" fill="#009B46" stroke="#ffffff" stroke-width="1.6"/><circle cx="30" cy="9" r="2.2" fill="#fffde0"/></svg>
+              <span>实时全程车（在线路上按时刻表实时运行）</span>
             </div>
-            <div class="leg-item">
-              <svg viewBox="0 0 44 24"><line x1="4" y1="12" x2="40" y2="12" stroke="#00689B" stroke-width="4"/><circle cx="22" cy="12" r="5.5" fill="#fff" stroke="#00689B" stroke-width="2.2"/></svg>
-              <span>地铁车站</span>
-            </div>
-            <div class="leg-item">
-              <svg viewBox="0 0 44 24"><polygon points="22,4 29,8 29,16 22,20 15,16 15,8" fill="#fff" stroke="#00689B" stroke-width="2.2"/></svg>
-              <span>临近火车站车站</span>
-            </div>
-            <div class="leg-item">
-              <svg viewBox="0 0 44 24"><circle cx="22" cy="12" r="8.5" fill="#fff" stroke="#111827" stroke-width="2"/><circle cx="22" cy="12" r="4" fill="none" stroke="#5A92D6" stroke-width="2" stroke-dasharray="6 4"/></svg>
-              <span>地铁换乘车站</span>
-            </div>
-            <div class="leg-item">
-              <svg viewBox="0 0 44 24"><path d="M22 3 Q26 8 31 12 Q26 16 22 21 Q18 16 13 12 Q18 8 22 3 Z" fill="#f3d5d5" stroke="#1e293b" stroke-width="1.5"/><text x="22" y="15.5" text-anchor="middle" fill="#BF2826" font-size="10" font-weight="700">3</text></svg>
-              <span>区间用时（分钟）</span>
-            </div>
-            <div class="leg-item">
-              <svg viewBox="0 0 44 24"><circle cx="22" cy="12" r="8.5" fill="#d97706" stroke="#fff" stroke-width="1.8"/><text x="22" y="15.5" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">10</text></svg>
-              <span>长距离 / 出站换乘</span>
-            </div>
-            <div class="leg-item">
-              <svg viewBox="0 0 44 24"><line x1="6" y1="12" x2="38" y2="12" stroke="#475569" stroke-width="3" stroke-dasharray="4 4"/></svg>
-              <span>出站虚拟换乘</span>
-            </div>
-            <div class="leg-item">
-              <svg viewBox="0 0 44 24"><line x1="4" y1="12" x2="40" y2="12" stroke="#912324" stroke-width="5"/><line x1="4" y1="12" x2="40" y2="12" stroke="#f8fafc" stroke-width="2" stroke-dasharray="5 5"/></svg>
-              <span>市郊铁路线路</span>
-            </div>
-            <div class="leg-item">
-              <svg viewBox="0 0 44 24"><rect x="9" y="7" width="26" height="10" rx="5" fill="#009B46" stroke="#fff" stroke-width="1.5"/><circle cx="31" cy="12" r="2" fill="#fffde0"/></svg>
-              <span>实时全程车</span>
-            </div>
-            <div class="leg-item">
-              <svg viewBox="0 0 44 24"><rect x="9" y="7" width="26" height="10" rx="5" fill="#fff" stroke="#009B46" stroke-width="2.4"/><circle cx="31" cy="12" r="1.8" fill="#009B46"/></svg>
-              <span>实时区间车（小交路）</span>
+            <div class="extra-chip">
+              <svg viewBox="0 0 42 18"><rect x="6" y="3" width="30" height="12" rx="6" fill="#ffffff" stroke="#009B46" stroke-width="2.4"/><circle cx="30" cy="9" r="2" fill="#009B46"/></svg>
+              <span>实时区间车（小交路 / 半程末班车）</span>
             </div>
           </div>
         </section>
 
-        <section>
-          <h3>注意事项</h3>
+        <section class="ai-section">
+          <div class="sec-head">
+            <img src="./assets/icon-scallop-ring.svg" alt="" class="sec-ring" />
+            <h3>注意事项</h3>
+          </div>
+          <div class="sec-divider"></div>
+
+          <!-- Exact 5 Original Notices with authentic icons & SmileySans-Oblique (得意黑) typography -->
           <ul class="notes-list">
-            <li>市郊铁路发车间隔较大，乘坐前请务必切换至「时刻表」提前核对发车时间，并至少在停检前预留 10 分钟进行换乘。</li>
-            <li>推荐使用支持交通联合的手机 NFC 电子卡进站乘车。</li>
-            <li>市郊铁路、西郊线、亦庄 T1 线、首都机场线与大兴机场线不与普通地铁并网计费。</li>
-            <li>时间图区间耗时及实时列车位置均基于统计与公开时刻表推算，仅供参考，请预留充足余量以免耽误行程。</li>
-            <li>「区间用时层」与「实时车辆层」互斥显示；规划路线后，推荐路线沿途每一区间与长距离换乘耗时均会以原稿四叶/花瓣标牌展示。</li>
+            <li>
+              <img src="./assets/icon-notice-1.svg" alt="" class="note-icon" />
+              <span>市郊铁路需要提前对照时刻表进行乘坐（请至少在停检前预留 10 分钟换乘）</span>
+            </li>
+            <li>
+              <img src="./assets/icon-notice-2.svg" alt="" class="note-icon" />
+              <span>推荐使用支持交通联合的手机NFC电子卡进行乘坐</span>
+            </li>
+            <li>
+              <img src="./assets/icon-notice-3.svg" alt="" class="note-icon" />
+              <span>
+                市郊铁路 <em class="coral-em">西郊线</em> <em class="coral-em">亦庄T1线</em> 首机线与大机线不并网计费
+              </span>
+            </li>
+            <li>
+              <img src="./assets/icon-notice-4.svg" alt="" class="note-icon" />
+              <span>时间图并非完全准确，请尽量预留时间避免耽误行程</span>
+            </li>
+            <li>
+              <img src="./assets/icon-notice-5.svg" alt="" class="note-icon" />
+              <span>可订阅“北京地铁时间图文集”来保持地图的最新状态</span>
+            </li>
           </ul>
         </section>
       </div>
@@ -108,7 +113,7 @@
     position: fixed;
     inset: 0;
     z-index: 60;
-    background: rgba(6, 12, 30, 0.56);
+    background: rgba(5, 11, 28, 0.62);
     backdrop-filter: blur(8px);
     display: grid;
     place-items: center;
@@ -116,16 +121,19 @@
   }
 
   .legend-dialog {
-    width: min(740px, 100%);
-    max-height: 86vh;
+    width: min(860px, 100%);
+    max-height: 88vh;
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    border-radius: 28px;
-    background: var(--md-surface-container);
-    color: var(--md-on-surface);
-    border: 1px solid var(--md-outline-variant);
-    box-shadow: 0 24px 64px rgba(4, 10, 28, 0.45);
+    border-radius: 24px;
+    background-color: #0b173b;
+    background-image: var(--bg-lattice-dark);
+    background-size: auto 340px;
+    background-repeat: repeat;
+    color: #f0f5ff;
+    border: 1.5px solid rgba(182, 208, 255, 0.3);
+    box-shadow: 0 28px 72px rgba(3, 8, 24, 0.62);
     animation: dialogIn 260ms var(--m3-easing-emphasized-decel);
   }
 
@@ -144,40 +152,38 @@
     position: relative;
     display: flex;
     align-items: stretch;
-    background:
-      linear-gradient(135deg, rgba(116, 152, 232, 0.08) 25%, transparent 25%) -12px 0 / 24px 24px,
-      linear-gradient(225deg, rgba(116, 152, 232, 0.08) 25%, transparent 25%) -12px 0 / 24px 24px,
-      linear-gradient(135deg, #0a163a 0%, #12265c 100%);
+    border-bottom: 1px solid rgba(182, 208, 255, 0.22);
+    background-color: rgba(8, 18, 48, 0.35);
     color: #fff;
   }
 
   .hero-left {
-    width: 136px;
+    width: 144px;
     flex-shrink: 0;
     padding: 16px 20px 16px 14px;
     display: flex;
     align-items: center;
     justify-content: center;
-    border-right: 2px solid rgba(255, 255, 255, 0.5);
-    background:
-      linear-gradient(135deg, rgba(16, 48, 108, 0.1) 25%, transparent 25%) -10px 0 / 20px 20px,
-      linear-gradient(225deg, rgba(16, 48, 108, 0.1) 25%, transparent 25%) -10px 0 / 20px 20px,
-      linear-gradient(180deg, #e2edf9 0%, #c8dcf2 100%);
+    border-right: 2px solid rgba(255, 255, 255, 0.72);
+    background-color: #d6e6f6;
+    background-image: var(--bg-lattice-light);
+    background-size: auto 100%;
+    background-repeat: repeat-x;
   }
 
   .hero-bj-svg {
-    height: 54px;
+    height: 58px;
     width: auto;
   }
 
   .hero-seal {
     position: absolute;
-    left: 114px;
+    left: 121px;
     top: 50%;
     transform: translateY(-50%);
-    width: 44px;
-    height: 44px;
-    filter: drop-shadow(0 3px 8px rgba(4, 12, 36, 0.4));
+    width: 46px;
+    height: 46px;
+    filter: drop-shadow(0 3px 8px rgba(4, 12, 36, 0.45));
   }
 
   .hero-right {
@@ -185,91 +191,190 @@
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    padding: 18px 18px 18px 34px;
+    padding: 16px 18px 16px 36px;
     gap: 12px;
   }
 
   .hero-right h2 {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 21px;
+    font-size: 26px;
+    font-weight: 400;
+    letter-spacing: 1px;
+    color: #ffffff;
+    line-height: 1.1;
   }
 
   .hero-sub {
-    margin: 4px 0 2px;
-    font-size: 12px;
-    color: #c2d5ff;
+    margin: 4px 0 3px;
+    font-family: var(--font-display);
+    font-size: 13px;
+    color: #cfe0ff;
+    letter-spacing: 0.3px;
   }
 
   .hero-credit {
     margin: 0;
-    font-size: 11px;
-    color: rgba(214, 226, 255, 0.72);
+    font-family: var(--font-display);
+    font-size: 11.5px;
+    color: rgba(214, 228, 255, 0.78);
   }
 
   .hero-close {
     width: 36px;
     height: 36px;
     border-radius: 999px;
-    border: 0;
-    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.12);
     color: #fff;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
     flex-shrink: 0;
+    transition: background 180ms;
+  }
+
+  .hero-close:hover {
+    background: rgba(255, 255, 255, 0.22);
   }
 
   .dialog-body {
-    padding: 20px 24px 24px;
+    padding: 20px 26px 26px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 22px;
+    background: linear-gradient(180deg, rgba(6, 14, 38, 0.24) 0%, rgba(6, 14, 38, 0.46) 100%);
   }
 
-  h3 {
-    margin: 0 0 12px;
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--md-primary);
+  .ai-section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
   }
 
-  .legend-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(154px, 1fr));
+  .sec-head {
+    display: flex;
+    align-items: center;
     gap: 10px;
   }
 
-  .leg-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 9px 12px;
-    border-radius: 16px;
-    background: var(--md-surface-low);
-    border: 1px solid var(--md-outline-variant);
-    font-size: 12px;
-    font-weight: 500;
+  .sec-ring {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
   }
 
-  .leg-item svg {
-    width: 40px;
-    height: 22px;
+  h3 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 21px;
+    font-weight: 400;
+    letter-spacing: 0.8px;
+    color: #ffffff;
+  }
+
+  .sec-divider {
+    height: 1px;
+    width: 100%;
+    background: linear-gradient(90deg, rgba(220, 234, 255, 0.58) 0%, rgba(220, 234, 255, 0.14) 100%);
+  }
+
+  .orig-legend-stage {
+    padding: 8px 4px 2px;
+  }
+
+  .orig-legend-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+
+  .web-extra-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-top: 4px;
+  }
+
+  .extra-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(186, 210, 255, 0.22);
+    font-family: var(--font-display);
+    font-size: 13.5px;
+    color: #e4eeff;
+  }
+
+  .extra-chip svg {
+    width: 38px;
+    height: 16px;
     flex-shrink: 0;
   }
 
   .notes-list {
+    list-style: none;
     margin: 0;
-    padding: 14px 18px 14px 32px;
-    border-radius: 20px;
-    background: var(--md-surface-low);
+    padding: 4px 2px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    font-size: 12.5px;
-    line-height: 1.6;
-    color: var(--md-on-surface-variant);
+    gap: 11px;
+  }
+
+  .notes-list li {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    font-family: var(--font-display);
+    font-size: 16.5px;
+    line-height: 1.45;
+    letter-spacing: 0.35px;
+    color: #f3f7ff;
+  }
+
+  .note-icon {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    object-fit: contain;
+  }
+
+  .coral-em {
+    font-style: normal;
+    color: #fca5a5;
+  }
+
+  @media (max-width: 640px) {
+    .hero-left {
+      width: 102px;
+      padding: 12px;
+    }
+
+    .hero-seal {
+      left: 82px;
+      width: 38px;
+      height: 38px;
+    }
+
+    .hero-right {
+      padding: 12px 12px 12px 26px;
+    }
+
+    .hero-right h2 {
+      font-size: 20px;
+    }
+
+    .dialog-body {
+      padding: 16px;
+    }
+
+    .notes-list li {
+      font-size: 14.5px;
+    }
   }
 </style>

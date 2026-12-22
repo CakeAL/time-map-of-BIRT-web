@@ -339,8 +339,35 @@
         const onWheel = (e: WheelEvent) => {
           e.preventDefault();
           if (!camera) return;
-          const factor = Math.exp(-e.deltaY * 0.0018);
+          // Normalize line-mode wheel ticks; boost sensitivity ~7x when e.ctrlKey is set (macOS trackpad pinch-to-zoom!)
+          const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+          const sens = e.ctrlKey ? 0.0125 : 0.0028;
+          const clampedDy = Math.max(-240, Math.min(240, dy));
+          const factor = Math.exp(-clampedDy * sens);
           camera.zoomAtScreen(e.clientX, e.clientY, factor);
+        };
+
+        // Native Safari macOS trackpad pinch-to-zoom gesture support (1:1 Apple Preview feel!)
+        let lastGestureScale = 1;
+        const onGestureStart = (e: Event) => {
+          e.preventDefault();
+          lastGestureScale = (e as unknown as { scale?: number }).scale ?? 1;
+        };
+        const onGestureChange = (e: Event) => {
+          e.preventDefault();
+          if (!camera) return;
+          const ge = e as unknown as { scale?: number; clientX?: number; clientY?: number };
+          const sc = ge.scale ?? 1;
+          if (lastGestureScale > 0.01 && sc > 0.01) {
+            const cx = ge.clientX ?? window.innerWidth * 0.5;
+            const cy = ge.clientY ?? window.innerHeight * 0.5;
+            camera.zoomAtScreen(cx, cy, sc / lastGestureScale);
+          }
+          lastGestureScale = sc;
+        };
+        const onGestureEnd = (e: Event) => {
+          e.preventDefault();
+          lastGestureScale = 1;
         };
 
         canvas.addEventListener('pointerdown', onPointerDown);
@@ -348,12 +375,18 @@
         canvas.addEventListener('pointerup', onPointerUp);
         canvas.addEventListener('pointercancel', onPointerUp);
         canvas.addEventListener('wheel', onWheel, { passive: false });
+        canvas.addEventListener('gesturestart', onGestureStart, { passive: false });
+        canvas.addEventListener('gesturechange', onGestureChange, { passive: false });
+        canvas.addEventListener('gestureend', onGestureEnd, { passive: false });
         cleanupListeners.push(() => {
           canvas.removeEventListener('pointerdown', onPointerDown);
           canvas.removeEventListener('pointermove', onPointerMove);
           canvas.removeEventListener('pointerup', onPointerUp);
           canvas.removeEventListener('pointercancel', onPointerUp);
           canvas.removeEventListener('wheel', onWheel);
+          canvas.removeEventListener('gesturestart', onGestureStart);
+          canvas.removeEventListener('gesturechange', onGestureChange);
+          canvas.removeEventListener('gestureend', onGestureEnd);
         });
 
         // Background prefetch current calendar timetable right after first frame renders
@@ -446,16 +479,16 @@
   <!-- 100% Pure WebGL2 120fps Canvas (0 SVG DOM nodes, World-Space Moving Grid + BMG1 Meshes + Live Trains) -->
   <canvas bind:this={canvasEl} class="map-canvas"></canvas>
 
-  <!-- Minimal procedural Compass Rose decorative overlay (top-right subtle badge) -->
+  <!-- Authentic Original Compass Rose (OCG 108 指北针 extracted directly from BJMINI.ai) -->
   {#if appState.showDecorations}
-    <div class="compass-badge" aria-hidden="true" title="北">
-      <svg viewBox="0 0 36 36">
-        <circle cx="18" cy="18" r="16" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0.35" />
-        <polygon points="18,4 22,18 18,15 14,18" fill="#dc2626" />
-        <polygon points="18,32 22,18 18,21 14,18" fill="currentColor" opacity="0.55" />
-      </svg>
-      <span>N</span>
-    </div>
+    <img
+      src="./assets/compass-orig.webp"
+      alt="指北针"
+      class="compass-badge"
+      width="56"
+      height="56"
+      draggable="false"
+    />
   {/if}
 
   <!-- Mobile top M3 Search Bar & Mode Controls -->
@@ -579,34 +612,14 @@
 
   .compass-badge {
     position: fixed;
-    top: 16px;
-    right: 16px;
+    right: 22px;
+    bottom: 94px;
     z-index: 20;
-    width: 40px;
-    height: 40px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    color: #0b173b;
+    width: 56px;
+    height: 56px;
     pointer-events: none;
-    opacity: 0.72;
-  }
-
-  :global(:root[data-theme='dark']) .compass-badge {
-    color: #cbd5f5;
-  }
-
-  .compass-badge svg {
-    width: 34px;
-    height: 34px;
-  }
-
-  .compass-badge span {
-    position: absolute;
-    bottom: -6px;
-    font-size: 9px;
-    font-weight: 700;
+    filter: drop-shadow(0 4px 12px rgba(8, 16, 40, 0.22));
+    transition: opacity 220ms var(--m3-easing-standard);
   }
 
   .mobile-top-bar {

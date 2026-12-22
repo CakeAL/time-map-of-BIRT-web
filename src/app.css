@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --font-display: 'SmileySans-Oblique', 'Noto Sans SC', sans-serif;
   --font-sans: 'Noto Sans SC', 'Source Han Sans SC', system-ui, -apple-system, sans-serif;
   --font-num: 'DINish', 'Barlow Semi Condensed', ui-monospace, monospace;
@@ -16,6 +17,7 @@
 }
 
 :root[data-theme='dark'] {
+  color-scheme: dark;
   --surface-canvas: #0d1321;
   --surface-bar: #081028;
   --on-surface-bar: #e3e9ff;
