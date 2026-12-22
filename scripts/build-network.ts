@@ -430,7 +430,7 @@ function main() {
     (l) => !/[\u4e00-\u9fff]/.test(l.text) && l.y < ai.mapCropHeight,
   );
 
-  // Associate each Chinese label with its nearest station marker
+  // Associate each Chinese label with a unique nearest station marker (1-to-1 greedy by distance)
   const labelByName = new Map<string, Array<{
     text: string;
     lx: number;
@@ -443,18 +443,31 @@ function main() {
     enText?: string;
   }>>();
 
-  for (const lbl of zhLabels) {
-    let bestMk = ai.stationMarkers[0];
-    let bestD = Infinity;
-    for (const mk of ai.stationMarkers) {
+  const candidatePairs: Array<{
+    lblIdx: number;
+    mkIdx: number;
+    dist: number;
+  }> = [];
+  for (let li = 0; li < zhLabels.length; li++) {
+    const lbl = zhLabels[li];
+    for (let mi = 0; mi < ai.stationMarkers.length; mi++) {
+      const mk = ai.stationMarkers[mi];
       if (mk.y >= ai.mapCropHeight) continue;
       const d = Math.hypot(mk.x - lbl.x, mk.y - lbl.y);
-      if (d < bestD) {
-        bestD = d;
-        bestMk = mk;
-      }
+      if (d <= 65) candidatePairs.push({ lblIdx: li, mkIdx: mi, dist: d });
     }
-    if (bestD > 60) continue;
+  }
+  candidatePairs.sort((a, b) => a.dist - b.dist);
+
+  const usedLabels = new Uint8Array(zhLabels.length);
+  const usedMarkers = new Uint8Array(ai.stationMarkers.length);
+
+  for (const pair of candidatePairs) {
+    if (usedLabels[pair.lblIdx] || usedMarkers[pair.mkIdx]) continue;
+    usedLabels[pair.lblIdx] = 1;
+    usedMarkers[pair.mkIdx] = 1;
+    const lbl = zhLabels[pair.lblIdx];
+    const mk = ai.stationMarkers[pair.mkIdx];
 
     // Find closest English subtitle near this Chinese label
     let bestEn: string | undefined;
@@ -474,10 +487,10 @@ function main() {
       lx: lbl.x,
       ly: lbl.y,
       vertical: lbl.vertical,
-      mx: bestMk.x,
-      my: bestMk.y,
-      kind: bestMk.kind,
-      dist: bestD,
+      mx: mk.x,
+      my: mk.y,
+      kind: mk.kind,
+      dist: pair.dist,
       enText: bestEn,
     });
     labelByName.set(norm, list);

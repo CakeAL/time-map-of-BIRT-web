@@ -1,0 +1,115 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { buildEdgeRuntimeGeoms, decodeTimetableBinary } from '../src/core/dataLoader';
+import { RoutePlanner } from '../src/core/routePlanner';
+import { TRAIN_FLAG_STOPPED, TRAIN_STRIDE, TrainSimulator } from '../src/core/trainSimulator';
+import type { NetworkData } from '../src/core/types';
+
+function loadLocalNetwork(): NetworkData {
+  const fp = path.resolve('public/data/network.json');
+  return JSON.parse(fs.readFileSync(fp, 'utf8')) as NetworkData;
+}
+
+function loadLocalTimetable(cal: 'weekday' | 'weekend') {
+  const fp = path.resolve(`public/data/timetable_${cal}.bin`);
+  const nodeBuf = fs.readFileSync(fp);
+  const ab = nodeBuf.buffer.slice(nodeBuf.byteOffset, nodeBuf.byteOffset + nodeBuf.byteLength);
+  return decodeTimetableBinary(ab, cal);
+}
+
+describe('Beijing Rail Time Map core invariants', () => {
+  const net = loadLocalNetwork();
+  const weekdayTt = loadLocalTimetable('weekday');
+  const weekendTt = loadLocalTimetable('weekend');
+  const { byPairKey } = buildEdgeRuntimeGeoms(net);
+
+  it('loads complete procedural network geometry with distances and transfers', () => {
+    expect(net.lines.length).toBe(32);
+    expect(net.stations.length).toBeGreaterThan(440);
+    expect(net.edges.length).toBeGreaterThan(520);
+    expect(net.transfers.length).toBeGreaterThan(150);
+
+    for (const e of net.edges) {
+      expect(e.waypoints.length).toBeGreaterThanOrEqual(4);
+      expect(e.arcLength).toBeGreaterThan(0);
+      expect(e.nominalDurationSec).toBeGreaterThan(0);
+      expect(e.displayMin).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it('decodes weekday and weekend binary timetables with short-turn 区间车 distinction', () => {
+    expect(weekdayTt.tripCount).toBeGreaterThan(10000);
+    expect(weekendTt.tripCount).toBeGreaterThan(7000);
+    expect(weekdayTt.tripCount).toBeGreaterThan(weekendTt.tripCount);
+
+    const shortTurnPatterns = weekdayTt.patterns.filter((p) => p.isShortTurn);
+    expect(shortTurnPatterns.length).toBeGreaterThan(50);
+
+    // Check Xinfadi on Line 19 (user's Railbox reference station!)
+    const xinfadi = net.stations.find((s) => s.name === '新发地');
+    expect(xinfadi).toBeDefined();
+    const l19Dirs = weekdayTt.stationIndex.get(xinfadi!.id)?.get('M19');
+    expect(l19Dirs).toBeDefined();
+    expect([...l19Dirs!.keys()].length).toBeGreaterThanOrEqual(2);
+    const northDeps = l19Dirs!.get('北行') ?? [];
+    expect(northDeps.length).toBeGreaterThan(100);
+    expect(northDeps.some((d) => d.isShortTurn)).toBe(true);
+  });
+
+  it('simulates live trains with exact station alignment at timetable timestamps and midnight wrap', () => {
+    const sim = new TrainSimulator(net, byPairKey);
+
+    // Morning peak 08:15 should have hundreds of active trains across Beijing
+    const peakCount = sim.update(weekdayTt, 8 * 3600 + 15 * 60, false, true, null, null);
+    expect(peakCount).toBeGreaterThan(250);
+
+    // Pick a known trip and verify that at its exact departure timestamp from station k,
+    // the train sits precisely on station k coordinates with STOPPED flag set
+    const tripIdx = 500;
+    const pat = weekdayTt.patterns[weekdayTt.tripPatternId[tripIdx]];
+    const stopOff = weekdayTt.tripStopOffset[tripIdx];
+    const checkStopIdx = Math.min(2, pat.stationIds.length - 1);
+    const exactSec = weekdayTt.tripStartSec[tripIdx] + weekdayTt.stopRelSec[stopOff + checkStopIdx];
+    const expectedSt = net.stations[pat.stationIds[checkStopIdx]];
+
+    const cnt = sim.update(weekdayTt, exactSec % 86400, false, true, tripIdx, null);
+    let foundIdx = -1;
+    for (let i = 0; i < cnt; i++) {
+      if (sim.activeTripIds[i] === tripIdx) {
+        foundIdx = i;
+        break;
+      }
+    }
+    expect(foundIdx).toBeGreaterThanOrEqual(0);
+    const base = foundIdx * TRAIN_STRIDE;
+    const distErr = Math.hypot(sim.buffer[base] - expectedSt.x, sim.buffer[base + 1] - expectedSt.y);
+    expect(distErr).toBeLessThan(0.5);
+    expect(sim.buffer[base + 6] & TRAIN_FLAG_STOPPED).toBe(TRAIN_FLAG_STOPPED);
+
+    // Post-midnight wrap: 00:05 should still render late-night 24:05 trains
+    const midnightCount = sim.update(weekdayTt, 5 * 60, true, true, null, null);
+    expect(midnightCount).toBeGreaterThan(0);
+  });
+
+  it('plans multi-strategy routes with per-segment durations, long transfers, and real distances', () => {
+    const planner = new RoutePlanner(net);
+    const xizhimen = net.stations.find((s) => s.name === '西直门')!;
+    const guomao = net.stations.find((s) => s.name === '国贸')!;
+    const xinfadi = net.stations.find((s) => s.name === '新发地')!;
+    const beijingWest = net.stations.find((s) => s.name === '北京西站')!;
+
+    const plans1 = planner.planRoutes(xizhimen.id, guomao.id, weekdayTt, 8 * 3600 + 30 * 60);
+    expect(plans1.length).toBeGreaterThanOrEqual(2);
+    expect(plans1[0].tag).toBe('时间最短');
+    expect(plans1[0].totalDistanceMeters).toBeGreaterThan(8000);
+    expect(plans1[0].totalDurationSec).toBeGreaterThan(900);
+    expect(plans1[0].segments.every((s) => s.durationSec > 0)).toBe(true);
+    expect(plans1[0].tripIndices.size).toBeGreaterThanOrEqual(1);
+
+    const plans2 = planner.planRoutes(xinfadi.id, beijingWest.id, weekdayTt, 9 * 3600);
+    expect(plans2.length).toBeGreaterThanOrEqual(1);
+    expect(plans2[0].segments.some((s) => s.kind === 'transfer')).toBe(true);
+    expect(plans2[0].totalDistanceMeters).toBeGreaterThan(6000);
+  });
+});
