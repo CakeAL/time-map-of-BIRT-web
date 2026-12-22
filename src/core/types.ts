@@ -1,0 +1,186 @@
+export type LineStyleKind =
+  | 'metro'
+  | 'metro_express'
+  | 'suburban_double'
+  | 'airport'
+  | 'tram';
+
+export type StationSymbolType =
+  | 'metro_normal'
+  | 'metro_near_railway'
+  | 'metro_transfer'
+  | 'metro_long_transfer'
+  | 'suburban_station';
+
+export interface LineInfo {
+  code: string;
+  name: string;
+  shortName: string;
+  color: string;
+  darkColor: string;
+  style: LineStyleKind;
+  isLoop: boolean;
+}
+
+export interface StationInfo {
+  id: number;
+  name: string;
+  enName: string;
+  x: number;
+  y: number;
+  symbolType: StationSymbolType;
+  lines: string[];
+  label: {
+    dx: number;
+    dy: number;
+    vertical: boolean;
+  };
+}
+
+export interface TrackEdge {
+  id: number;
+  lineCode: string;
+  fromStationId: number;
+  toStationId: number;
+  waypoints: number[]; // flat [x0, y0, x1, y1, ...]
+  arcLength: number;
+  distanceMeters: number;
+  nominalDurationSec: number;
+  displayMin: number;
+  style: LineStyleKind;
+}
+
+export interface TransferRule {
+  stationId: number;
+  toStationId?: number;
+  fromLine: string;
+  toLine: string;
+  walkSec: number;
+  distanceM: number;
+  isLong: boolean;
+  isVirtual: boolean;
+}
+
+export interface VirtualLink {
+  fromStationId: number;
+  toStationId: number;
+  points: number[];
+  walkSec: number;
+}
+
+export interface NetworkData {
+  version: string;
+  bounds: {
+    width: number;
+    height: number;
+  };
+  lines: LineInfo[];
+  stations: StationInfo[];
+  edges: TrackEdge[];
+  transfers: TransferRule[];
+  virtualLinks: VirtualLink[];
+}
+
+export interface EdgeRuntimeGeom {
+  edge: TrackEdge;
+  /** Cumulative arc lengths at each waypoint vertex (length = waypoints.length / 2) */
+  cumArc: Float32Array;
+  midX: number;
+  midY: number;
+}
+
+export interface CompiledPattern {
+  id: number;
+  lineCode: string;
+  direction: string;
+  planName: string;
+  isShortTurn: boolean;
+  isExpress: boolean;
+  isLoop: boolean;
+  stationIds: number[];
+  terminusStationId: number;
+}
+
+export type CalendarType = 'weekday' | 'weekend';
+
+export interface StationDeparture {
+  tripIndex: number;
+  patternId: number;
+  departSec: number;
+  isShortTurn: boolean;
+  isExpress: boolean;
+  terminusStationId: number;
+  planName: string;
+}
+
+export interface TimetableDataset {
+  calendar: CalendarType;
+  patterns: CompiledPattern[];
+  tripCount: number;
+  tripStartSec: Uint32Array;
+  tripPatternId: Uint16Array;
+  tripStopOffset: Uint32Array;
+  stopRelSec: Uint16Array;
+  /** Precomputed endSec per trip for fast binary-search / active filtering */
+  tripEndSec: Uint32Array;
+  /** stationId -> lineCode -> direction -> sorted departures */
+  stationIndex: Map<number, Map<string, Map<string, StationDeparture[]>>>;
+}
+
+export interface RouteSegmentDetail {
+  kind: 'ride' | 'transfer';
+  lineCode: string;
+  toLineCode?: string;
+  fromStationId: number;
+  toStationId: number;
+  edgeId?: number;
+  durationSec: number;
+  waitSec?: number;
+  distanceMeters: number;
+  isLongTransfer?: boolean;
+  isVirtualTransfer?: boolean;
+  /** If planned with live timetable */
+  tripIndex?: number;
+  departSec?: number;
+  arriveSec?: number;
+  isShortTurn?: boolean;
+  terminusStationId?: number;
+}
+
+export interface RouteLegSummary {
+  lineCode: string;
+  direction?: string;
+  fromStationId: number;
+  toStationId: number;
+  stopCount: number;
+  durationSec: number;
+  waitSec: number;
+  distanceMeters: number;
+  tripIndex?: number;
+  departSec?: number;
+  arriveSec?: number;
+  isShortTurn?: boolean;
+  terminusStationId?: number;
+}
+
+export interface RoutePlan {
+  id: string;
+  tag: string;
+  originId: number;
+  destinationId: number;
+  totalDurationSec: number;
+  totalDistanceMeters: number;
+  transferCount: number;
+  segments: RouteSegmentDetail[];
+  legs: RouteLegSummary[];
+  /** Edge IDs highlighted along this route */
+  edgeIds: Set<number>;
+  /** Station IDs along this route */
+  stationIds: Set<number>;
+  /** Trip indices boarded along this route (when timetable active) */
+  tripIndices: Set<number>;
+}
+
+export type FontScalePreset = 'standard' | 'medium' | 'large';
+export type SpeedOption = 1 | 5 | 10 | 20 | 60 | 120;
+export type MobileTab = 'map' | 'route' | 'timetable' | 'legend';
