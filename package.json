@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "build:network": "tsx scripts/build-network.ts",
+    "build:timetables": "tsx scripts/build-timetables.ts",
+    "build:data": "pnpm build:network && pnpm build:timetables",
     "test": "vitest run",
     "test:watch": "vitest"
   },
