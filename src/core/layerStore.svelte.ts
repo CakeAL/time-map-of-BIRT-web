@@ -55,7 +55,7 @@ export class AppStateStore {
 
   // === Top-layer UI Panels ===
   activeMobileTab = $state<MobileTab>('map');
-  showRoutePanel = $state(false);
+  showRoutePanel = $state(typeof window !== 'undefined' ? window.innerWidth >= 768 : true);
   showTimetableModal = $state(false);
   timetableStationId = $state<number | null>(null);
   showLayerDrawer = $state(false);

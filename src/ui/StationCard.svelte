@@ -2,7 +2,7 @@
   import { appState } from '../core/layerStore.svelte';
   import type { LineInfo, StationInfo } from '../core/types';
   import Icon from './Icon.svelte';
-  import { buildM3StyleVars } from './theme/m3Dynamic';
+  import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
 
   interface Props {
     station: StationInfo | null;
@@ -24,6 +24,10 @@
 
   const activeLine = $derived(activeLineCode ? (lineMap.get(activeLineCode) ?? null) : null);
   const seedColor = $derived(activeLine?.color ?? '#0B173B');
+  const heroBg = $derived(
+    activeLine ? (appState.darkMode ? activeLine.darkColor : activeLine.color) : '#0B173B',
+  );
+  const heroFg = $derived(contrastOnHex(heroBg));
   const m3Style = $derived(buildM3StyleVars(seedColor, appState.darkMode));
 
   const stationLines = $derived(
@@ -52,7 +56,7 @@
 
 {#if station}
   <div class="station-card" style={m3Style} role="region" aria-label="站点详情">
-    <div class="card-hero" style:background={activeLine ? (appState.darkMode ? activeLine.darkColor : activeLine.color) : 'var(--md-primary)'}>
+    <div class="card-hero" style:background={heroBg} style:color={heroFg}>
       <div class="hero-left">
         <div class="title-row">
           <h4>{station.name}</h4>
@@ -77,6 +81,7 @@
           <button
             class={['line-pill', { selected: activeLineCode === line.code }]}
             style:--pill-col={appState.darkMode ? line.darkColor : line.color}
+            style:--pill-fg={contrastOnHex(appState.darkMode ? line.darkColor : line.color)}
             onclick={() => (activeLineCode = line.code)}
           >
             {line.name}
@@ -164,13 +169,13 @@
     font-weight: 600;
     padding: 2px 8px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.22);
-    color: #ffffff;
+    background: color-mix(in srgb, currentColor 18%, transparent);
+    color: inherit;
   }
 
   .en-name {
     font-size: 11.5px;
-    color: rgba(255, 255, 255, 0.85);
+    opacity: 0.84;
     margin-top: 2px;
   }
 
@@ -179,8 +184,8 @@
     height: 30px;
     border-radius: 999px;
     border: 0;
-    background: rgba(0, 0, 0, 0.18);
-    color: #ffffff;
+    background: color-mix(in srgb, currentColor 16%, transparent);
+    color: inherit;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -215,7 +220,7 @@
 
   .line-pill.selected {
     background: var(--pill-col);
-    color: #ffffff;
+    color: var(--pill-fg, #ffffff);
   }
 
   .actions {

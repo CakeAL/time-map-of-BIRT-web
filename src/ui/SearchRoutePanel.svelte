@@ -9,7 +9,7 @@
   } from '../core/types';
   import { formatClockHM, formatDistanceKm, formatDurationMin } from './formatters';
   import Icon from './Icon.svelte';
-  import { buildM3StyleVars } from './theme/m3Dynamic';
+  import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
 
   interface Props {
     net: NetworkData;
@@ -198,7 +198,14 @@
 </script>
 
 <aside
-  class={['route-panel', { 'mobile-open': appState.showRoutePanel, dragging: isDraggingSheet }]}
+  class={[
+    'route-panel',
+    {
+      'mobile-open': appState.showRoutePanel,
+      'desktop-closed': !appState.showRoutePanel,
+      dragging: isDraggingSheet,
+    },
+  ]}
   style={`${m3Style};--sheet-h:${sheetHeightVh}vh`}
   aria-label="路线规划面板"
 >
@@ -264,7 +271,11 @@
             <span class="sug-name">{st.name}</span>
             <span class="sug-lines">
               {#each st.lines.slice(0, 3) as lc (lc)}
-                <span class="mini-pill" style:background={badgeColor(lc)}>{badgeShort(lc)}</span>
+                <span
+                  class="mini-pill"
+                  style:background={badgeColor(lc)}
+                  style:color={contrastOnHex(badgeColor(lc))}
+                >{badgeShort(lc)}</span>
               {/each}
             </span>
           </button>
@@ -319,7 +330,11 @@
               <div class="leg-accent"></div>
               <div class="leg-content">
                 <div class="leg-head">
-                  <span class="line-badge" style:background={item.lineColor}>{item.lineName}</span>
+                  <span
+                    class="line-badge"
+                    style:background={item.lineColor}
+                    style:color={contrastOnHex(item.lineColor)}
+                  >{item.lineName}</span>
                   {#if item.leg.direction}
                     <span class="leg-dir">{item.leg.direction}</span>
                   {/if}
@@ -385,6 +400,14 @@
       background-color 260ms var(--m3-easing-standard),
       transform 280ms var(--m3-easing-emphasized-decel),
       opacity 220ms;
+  }
+
+  @media (min-width: 768px) {
+    .route-panel.desktop-closed {
+      transform: translateX(-115%);
+      opacity: 0;
+      pointer-events: none;
+    }
   }
 
   .sheet-handle-row {

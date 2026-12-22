@@ -28,6 +28,26 @@ export interface M3PaletteTokens {
 const cache = new Map<string, string>();
 
 /**
+ * Returns crisp dark or white text color based on WCAG relative luminance
+ * (prevents unreadable white text on bright yellow lines like Line 7 / Line 13 / Line 9).
+ */
+export function contrastOnHex(hex: string): '#111827' | '#ffffff' {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const num = parseInt(full, 16);
+  if (Number.isNaN(num)) return '#ffffff';
+  const toLinear = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const r = toLinear((num >> 16) & 0xff);
+  const g = toLinear((num >> 8) & 0xff);
+  const b = toLinear(num & 0xff);
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance > 0.42 ? '#111827' : '#ffffff';
+}
+
+/**
  * Generates authentic Material Design 3 Tonal Spot dynamic color CSS variables
  * from any Beijing rail line color (or default BIRT indigo #0B173B).
  */

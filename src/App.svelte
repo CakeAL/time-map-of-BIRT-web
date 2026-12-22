@@ -123,6 +123,9 @@
     );
     appState.routes = plans;
     appState.activeRouteIndex = 0;
+    if (plans.length > 0 && !appState.showRoutePanel) {
+      appState.showRoutePanel = true;
+    }
     if (plans[0] && camera) {
       let minX = Infinity;
       let minY = Infinity;

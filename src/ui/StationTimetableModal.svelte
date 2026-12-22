@@ -8,7 +8,7 @@
   } from '../core/types';
   import { formatClockHM } from './formatters';
   import Icon from './Icon.svelte';
-  import { buildM3StyleVars } from './theme/m3Dynamic';
+  import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
 
   interface Props {
     net: NetworkData;
@@ -53,6 +53,7 @@
   const heroColor = $derived(
     activeLine ? (appState.darkMode ? activeLine.darkColor : activeLine.color) : '#0B173B',
   );
+  const heroFg = $derived(contrastOnHex(heroColor));
   const m3Style = $derived(buildM3StyleVars(activeLine?.color ?? '#0B173B', appState.darkMode));
 
   interface DirectionTabInfo {
@@ -193,7 +194,7 @@
       onkeydown={(e) => e.key === 'Escape' && close()}
     >
       <!-- Dynamic Large Line-Color M3 Hero Header (smoothly re-themes when switching lines!) -->
-      <div class="tt-hero" style:background={heroColor}>
+      <div class="tt-hero" style:background={heroColor} style:color={heroFg}>
         <div class="hero-main">
           {#if activeLine}
             <div class="line-emblem tabular-nums">{activeLine.shortName}</div>
@@ -258,6 +259,7 @@
                 <button
                   class={['line-chip', { active: selectedLineCode === line.code }]}
                   style:--chip-col={appState.darkMode ? line.darkColor : line.color}
+                  style:--chip-fg={contrastOnHex(appState.darkMode ? line.darkColor : line.color)}
                   onclick={() => (selectedLineCode = line.code)}
                 >
                   <span class="chip-dot"></span>
@@ -412,13 +414,13 @@
     height: 48px;
     padding: 0 10px;
     border-radius: 16px;
-    background: rgba(255, 255, 255, 0.2);
-    border: 1.5px solid rgba(255, 255, 255, 0.42);
+    background: color-mix(in srgb, currentColor 16%, transparent);
+    border: 1.5px solid color-mix(in srgb, currentColor 36%, transparent);
     display: grid;
     place-items: center;
     font-size: 20px;
     font-weight: 800;
-    color: #ffffff;
+    color: inherit;
     flex-shrink: 0;
   }
 
@@ -431,7 +433,7 @@
 
   .hero-en {
     font-size: 12px;
-    color: rgba(255, 255, 255, 0.86);
+    opacity: 0.86;
   }
 
   .tt-close {
@@ -439,8 +441,8 @@
     height: 36px;
     border-radius: 999px;
     border: 0;
-    background: rgba(0, 0, 0, 0.2);
-    color: #ffffff;
+    background: color-mix(in srgb, currentColor 16%, transparent);
+    color: inherit;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -562,11 +564,11 @@
 
   .line-chip.active {
     background: var(--chip-col);
-    color: #ffffff;
+    color: var(--chip-fg, #ffffff);
   }
 
   .line-chip.active .chip-dot {
-    background: #ffffff;
+    background: currentColor;
   }
 
   .dir-tab {

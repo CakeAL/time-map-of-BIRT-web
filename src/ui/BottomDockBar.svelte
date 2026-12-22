@@ -95,7 +95,7 @@
     <img src="./favicon.svg" alt="BIRT 徽标" width="44" height="44" />
   </button>
 
-  <div class="desktop-dock">
+  <div class={['desktop-dock', { 'live-open': appState.showLiveTrains }]}>
     <!-- Left Light-Lattice Panel with authentic extracted "北京" Calligraphy SVG -->
     <button
       class="brand-lattice-left"
@@ -206,6 +206,7 @@
         <button
           class={['dock-btn', { active: appState.showRoutePanel }]}
           onclick={onOpenRoute}
+          title="展开/收起路线规划面板"
         >
           <Icon name="directions" size={16} />
           <span>路线</span>
@@ -213,6 +214,7 @@
         <button
           class={['dock-btn', { active: appState.showTimetableModal }]}
           onclick={onOpenTimetable}
+          title="查看站点时刻表"
         >
           <Icon name="schedule" size={16} />
           <span>时刻表</span>
@@ -220,6 +222,7 @@
         <button
           class={['dock-btn', { active: appState.showLayerDrawer }]}
           onclick={() => (appState.showLayerDrawer = !appState.showLayerDrawer)}
+          title="控制地图图层"
         >
           <Icon name="layers" size={16} />
           <span>图层</span>
@@ -227,6 +230,7 @@
         <button
           class={['dock-btn', { active: appState.showLegendDialog }]}
           onclick={() => (appState.showLegendDialog = true)}
+          title="查看原图图例与注意事项"
         >
           <Icon name="info" size={16} />
           <span>图例</span>
@@ -613,13 +617,29 @@
     display: none;
   }
 
-  @media (max-width: 1420px) {
-    .title-block {
+  @media (max-width: 1540px) {
+    .desktop-dock.live-open .title-block {
       display: none;
     }
   }
 
-  @media (max-width: 1140px) {
+  @media (max-width: 1380px) {
+    .desktop-dock.live-open .dock-btn {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .desktop-dock.live-open .dock-btn span {
+      display: none;
+    }
+  }
+
+  @media (max-width: 1120px) {
+    .title-block {
+      display: none;
+    }
+
     .speed-group {
       display: none;
     }
