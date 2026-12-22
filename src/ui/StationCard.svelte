@@ -1,16 +1,38 @@
 <script lang="ts">
-  import type { LineInfo, StationInfo } from '../core/types';
   import { appState } from '../core/layerStore.svelte';
+  import type { LineInfo, StationInfo } from '../core/types';
+  import Icon from './Icon.svelte';
+  import { buildM3StyleVars } from './theme/m3Dynamic';
 
   interface Props {
     station: StationInfo | null;
     lineMap: Map<string, LineInfo>;
     onSetOrigin: (id: number) => void;
     onSetDest: (id: number) => void;
-    onOpenTimetable: (id: number) => void;
+    onOpenTimetable: (id: number, lineCode?: string) => void;
   }
 
   let { station, lineMap, onSetOrigin, onSetDest, onOpenTimetable }: Props = $props();
+
+  let activeLineCode = $state('');
+
+  $effect(() => {
+    if (station && (!activeLineCode || !station.lines.includes(activeLineCode))) {
+      activeLineCode = station.lines[0] ?? '';
+    }
+  });
+
+  const activeLine = $derived(activeLineCode ? (lineMap.get(activeLineCode) ?? null) : null);
+  const seedColor = $derived(activeLine?.color ?? '#0B173B');
+  const m3Style = $derived(buildM3StyleVars(seedColor, appState.darkMode));
+
+  const stationLines = $derived(
+    station
+      ? station.lines
+          .map((code) => lineMap.get(code))
+          .filter((l): l is LineInfo => l !== undefined)
+      : [],
+  );
 
   function typeBadge(sym: StationInfo['symbolType']): string {
     switch (sym) {
@@ -29,42 +51,56 @@
 </script>
 
 {#if station}
-  <div class="station-card" role="region" aria-label="站点详情">
-    <div class="card-top">
-      <div>
+  <div class="station-card" style={m3Style} role="region" aria-label="站点详情">
+    <div class="card-hero" style:background={activeLine ? (appState.darkMode ? activeLine.darkColor : activeLine.color) : 'var(--md-primary)'}>
+      <div class="hero-left">
         <div class="title-row">
           <h4>{station.name}</h4>
-          <span class="kind-chip" class:warn={station.symbolType === 'metro_long_transfer'}>
-            {typeBadge(station.symbolType)}
-          </span>
+          <span class="kind-chip">{typeBadge(station.symbolType)}</span>
         </div>
         {#if station.enName}
           <div class="en-name">{station.enName}</div>
         {/if}
       </div>
-      <button class="close-btn" onclick={() => (appState.selectedStationId = null)} aria-label="关闭">
-        ✕
+      <button
+        class="close-btn"
+        onclick={() => (appState.selectedStationId = null)}
+        aria-label="关闭"
+      >
+        <Icon name="close" size={18} />
       </button>
     </div>
 
-    <div class="line-chips">
-      {#each station.lines as code}
-        {@const line = lineMap.get(code)}
-        {#if line}
-          <span
-            class="line-pill"
-            style:background={appState.darkMode ? line.darkColor : line.color}
+    <div class="card-body">
+      <div class="line-chips">
+        {#each stationLines as line (line.code)}
+          <button
+            class={['line-pill', { selected: activeLineCode === line.code }]}
+            style:--pill-col={appState.darkMode ? line.darkColor : line.color}
+            onclick={() => (activeLineCode = line.code)}
           >
             {line.name}
-          </span>
-        {/if}
-      {/each}
-    </div>
+          </button>
+        {/each}
+      </div>
 
-    <div class="actions">
-      <button class="act-btn origin" onclick={() => onSetOrigin(station.id)}>设为起点</button>
-      <button class="act-btn dest" onclick={() => onSetDest(station.id)}>设为终点</button>
-      <button class="act-btn tt" onclick={() => onOpenTimetable(station.id)}>时刻表</button>
+      <div class="actions">
+        <button class="m3-tonal-btn" onclick={() => onSetOrigin(station.id)}>
+          <span class="pin-dot origin"></span>
+          <span>设为起点</span>
+        </button>
+        <button class="m3-tonal-btn" onclick={() => onSetDest(station.id)}>
+          <span class="pin-dot dest"></span>
+          <span>设为终点</span>
+        </button>
+        <button
+          class="m3-filled-btn"
+          onclick={() => onOpenTimetable(station.id, activeLineCode)}
+        >
+          <Icon name="schedule" size={16} />
+          <span>时刻表</span>
+        </button>
+      </div>
     </div>
   </div>
 {/if}
@@ -72,31 +108,25 @@
 <style>
   .station-card {
     position: fixed;
-    top: 14px;
-    right: 14px;
+    top: 16px;
+    right: 16px;
     z-index: 38;
-    width: 292px;
+    width: 316px;
     max-width: calc(100vw - 24px);
-    padding: 14px 16px;
-    border-radius: 20px;
-    background: rgba(255, 255, 255, 0.96);
-    color: #0f172a;
-    border: 1px solid rgba(15, 23, 42, 0.1);
-    box-shadow: 0 14px 36px rgba(8, 16, 40, 0.2);
-    backdrop-filter: blur(14px);
-    animation: cardPop 240ms var(--m3-easing-emphasized-decel);
+    border-radius: 26px;
+    overflow: hidden;
+    background: var(--md-surface-container);
+    color: var(--md-on-surface);
+    border: 1px solid var(--md-outline-variant);
+    box-shadow: 0 16px 40px rgba(8, 16, 40, 0.22);
+    animation: cardSpring 280ms cubic-bezier(0.22, 1.25, 0.36, 1);
+    transition: background-color 260ms var(--m3-easing-standard), border-color 260ms;
   }
 
-  :global(:root[data-theme='dark']) .station-card {
-    background: rgba(20, 27, 45, 0.95);
-    color: #e6ecff;
-    border-color: rgba(164, 189, 255, 0.2);
-  }
-
-  @keyframes cardPop {
+  @keyframes cardSpring {
     from {
       opacity: 0;
-      transform: translateY(-8px) scale(0.95);
+      transform: translateY(-10px) scale(0.94);
     }
     to {
       opacity: 1;
@@ -104,11 +134,14 @@
     }
   }
 
-  .card-top {
+  .card-hero {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 8px;
+    gap: 10px;
+    padding: 14px 16px;
+    color: #ffffff;
+    transition: background-color 280ms var(--m3-easing-standard);
   }
 
   .title-row {
@@ -120,105 +153,124 @@
 
   h4 {
     margin: 0;
-    font-size: 17px;
+    font-size: 18px;
     font-weight: 700;
+    letter-spacing: 0.2px;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
   }
 
   .kind-chip {
     font-size: 10.5px;
     font-weight: 600;
-    padding: 2px 7px;
+    padding: 2px 8px;
     border-radius: 999px;
-    background: rgba(37, 99, 235, 0.12);
-    color: #1d4ed8;
-  }
-
-  .kind-chip.warn {
-    background: rgba(217, 119, 6, 0.16);
-    color: #b45309;
-  }
-
-  :global(:root[data-theme='dark']) .kind-chip {
-    background: rgba(96, 165, 250, 0.18);
-    color: #93c5fd;
-  }
-
-  :global(:root[data-theme='dark']) .kind-chip.warn {
-    background: rgba(251, 191, 36, 0.2);
-    color: #fcd34d;
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
   }
 
   .en-name {
-    font-size: 11px;
-    opacity: 0.65;
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.85);
     margin-top: 2px;
   }
 
   .close-btn {
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
     border-radius: 999px;
     border: 0;
-    background: rgba(128, 140, 170, 0.16);
-    color: inherit;
+    background: rgba(0, 0, 0, 0.18);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
     flex-shrink: 0;
+  }
+
+  .card-body {
+    padding: 12px 14px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
   }
 
   .line-chips {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    margin: 10px 0 12px;
   }
 
   .line-pill {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
-    color: #fff;
-    padding: 3px 8px;
-    border-radius: 8px;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1.5px solid var(--pill-col);
+    background: transparent;
+    color: var(--md-on-surface);
+    cursor: pointer;
+    transition: all 200ms var(--m3-easing-standard);
+  }
+
+  .line-pill.selected {
+    background: var(--pill-col);
+    color: #ffffff;
   }
 
   .actions {
     display: grid;
     grid-template-columns: 1fr 1fr 1fr;
-    gap: 6px;
+    gap: 8px;
   }
 
-  .act-btn {
-    height: 36px;
-    border-radius: 12px;
+  .m3-tonal-btn,
+  .m3-filled-btn {
+    height: 38px;
+    border-radius: 999px;
     border: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
     font-size: 12px;
     font-weight: 700;
     cursor: pointer;
-    transition: transform 150ms var(--m3-easing-standard), filter 150ms;
+    transition: transform 150ms var(--m3-easing-standard), filter 160ms;
   }
 
-  .act-btn:active {
+  .m3-tonal-btn {
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+  }
+
+  .m3-filled-btn {
+    background: var(--md-primary);
+    color: var(--md-on-primary);
+  }
+
+  .m3-tonal-btn:active,
+  .m3-filled-btn:active {
     transform: scale(0.95);
   }
 
-  .act-btn.origin {
+  .pin-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+  }
+
+  .pin-dot.origin {
     background: #16a34a;
-    color: #fff;
   }
 
-  .act-btn.dest {
+  .pin-dot.dest {
     background: #dc2626;
-    color: #fff;
-  }
-
-  .act-btn.tt {
-    background: #1d4ed8;
-    color: #fff;
   }
 
   @media (max-width: 767px) {
     .station-card {
-      top: 66px;
+      top: max(66px, calc(env(safe-area-inset-top, 0px) + 58px));
       left: 12px;
       right: 12px;
       width: auto;

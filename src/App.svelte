@@ -18,6 +18,7 @@
   import { StationSpatialGrid } from './engine/SpatialGrid';
   import { WebGLMapRenderer } from './engine/WebGLMapRenderer';
   import BottomDockBar from './ui/BottomDockBar.svelte';
+  import Icon from './ui/Icon.svelte';
   import LayerDrawer from './ui/LayerDrawer.svelte';
   import LegendInfoDialog from './ui/LegendInfoDialog.svelte';
   import SearchRoutePanel from './ui/SearchRoutePanel.svelte';
@@ -30,6 +31,7 @@
   let loadError = $state<string | null>(null);
   let activeTrainCount = $state(0);
   let trackedTrainInfo = $state<ActiveTrainInfo | null>(null);
+  let timetableInitLine = $state('');
 
   const timetables = new Map<CalendarType, TimetableDataset>();
   let activeTimetable = $state<TimetableDataset | null>(null);
@@ -170,7 +172,11 @@
     if (camera) camera.fitWorld(getSafePadding(true), false);
   }
 
-  function handleOpenTimetable(stationId?: number) {
+  const trackedLine = $derived(
+    trackedTrainInfo ? (lineMap.get(trackedTrainInfo.lineCode) ?? null) : null,
+  );
+
+  function handleOpenTimetable(stationId?: number, lineCode?: string) {
     if (!network) return;
     const targetId =
       stationId ??
@@ -178,6 +184,7 @@
       appState.originStationId ??
       network.stations.find((s) => s.name === '新发地')?.id ??
       0;
+    timetableInitLine = lineCode ?? '';
     appState.openStationTimetable(targetId);
     void ensureTimetable(appState.calendar);
   }
@@ -448,7 +455,7 @@
     </div>
   {/if}
 
-  <!-- Mobile top quick-action bar -->
+  <!-- Mobile top M3 Search Bar & Mode Controls -->
   <div class="mobile-top-bar">
     <button
       class="m-search-pill"
@@ -457,35 +464,35 @@
         appState.activeMobileTab = 'route';
       }}
     >
-      🔍 搜索站点 / 规划北京轨交路线
+      <Icon name="search" size={18} />
+      <span>搜索站点 / 规划北京轨交路线</span>
     </button>
     <button
-      class="m-mode-btn"
-      class:live={appState.showLiveTrains}
+      class={['m-mode-btn', { live: appState.showLiveTrains }]}
       onclick={() =>
         appState.showLiveTrains ? appState.setIntervalTimes(true) : appState.setLiveTrains(true)}
       title="切换 区间用时 / 实时车辆"
     >
-      {appState.showLiveTrains ? '🚆 实时' : '⏱ 用时'}
+      <Icon name={appState.showLiveTrains ? 'train' : 'timer'} size={17} />
+      <span>{appState.showLiveTrains ? '实时' : '用时'}</span>
     </button>
     <button
       class="m-icon-btn"
       onclick={() => (appState.showLayerDrawer = !appState.showLayerDrawer)}
       aria-label="图层设置"
     >
-      ☰
+      <Icon name="layers" size={20} />
     </button>
   </div>
 
   <!-- Live Tracked Train HUD -->
   {#if trackedTrainInfo && network}
-    {@const line = lineMap.get(trackedTrainInfo.lineCode)}
     <div class="tracked-hud">
       <span
         class="hud-line"
-        style:background={appState.darkMode ? (line?.darkColor ?? '#3b82f6') : (line?.color ?? '#1d4ed8')}
+        style:background={appState.darkMode ? (trackedLine?.darkColor ?? '#3b82f6') : (trackedLine?.color ?? '#1d4ed8')}
       >
-        {line?.name ?? trackedTrainInfo.lineCode}
+        {trackedLine?.name ?? trackedTrainInfo.lineCode}
       </span>
       <div class="hud-info">
         <strong>
@@ -521,7 +528,7 @@
       {lineMap}
       onSetOrigin={handleSetOrigin}
       onSetDest={handleSetDest}
-      onOpenTimetable={(id) => handleOpenTimetable(id)}
+      onOpenTimetable={(id, lc) => handleOpenTimetable(id, lc)}
     />
 
     <LayerDrawer />
@@ -530,6 +537,7 @@
       net={network}
       {lineMap}
       timetable={activeTimetable}
+      initialLineCode={timetableInitLine}
       onTrackTrip={handleTrackTrip}
     />
 
@@ -694,30 +702,43 @@
 
     .m-search-pill {
       flex: 1;
-      height: 44px;
+      height: 46px;
       padding: 0 14px;
       border-radius: 999px;
       border: 1px solid rgba(15, 23, 42, 0.12);
-      background: rgba(255, 255, 255, 0.94);
+      background: rgba(255, 255, 255, 0.95);
       color: #334155;
       font-size: 13px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
       text-align: left;
-      box-shadow: 0 6px 18px rgba(8, 16, 40, 0.14);
-      backdrop-filter: blur(12px);
+      box-shadow: 0 6px 20px rgba(8, 16, 40, 0.15);
+      backdrop-filter: blur(14px);
       cursor: pointer;
+    }
+
+    :global(:root[data-theme='dark']) .m-search-pill {
+      background: rgba(22, 30, 50, 0.94);
+      color: #d6e2ff;
+      border-color: rgba(164, 189, 255, 0.22);
     }
 
     .m-mode-btn,
     .m-icon-btn {
-      height: 44px;
-      padding: 0 12px;
+      height: 46px;
+      padding: 0 13px;
       border-radius: 999px;
-      border: 1px solid rgba(164, 189, 255, 0.25);
-      background: rgba(11, 23, 59, 0.92);
+      border: 1px solid rgba(164, 189, 255, 0.24);
+      background: rgba(11, 23, 59, 0.94);
       color: #fff;
       font-size: 12.5px;
       font-weight: 700;
-      box-shadow: 0 6px 18px rgba(8, 16, 40, 0.18);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      box-shadow: 0 6px 20px rgba(8, 16, 40, 0.2);
       cursor: pointer;
     }
 
@@ -726,9 +747,8 @@
     }
 
     .m-icon-btn {
-      width: 44px;
+      width: 46px;
       padding: 0;
-      font-size: 16px;
     }
 
     .tracked-hud {

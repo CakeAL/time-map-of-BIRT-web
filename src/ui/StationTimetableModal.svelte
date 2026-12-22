@@ -7,51 +7,132 @@
     TimetableDataset,
   } from '../core/types';
   import { formatClockHM } from './formatters';
+  import Icon from './Icon.svelte';
+  import { buildM3StyleVars } from './theme/m3Dynamic';
 
   interface Props {
     net: NetworkData;
     lineMap: Map<string, LineInfo>;
     timetable: TimetableDataset | null;
+    initialLineCode?: string;
     onTrackTrip: (tripIdx: number, departSec: number) => void;
   }
 
-  let { net, lineMap, timetable, onTrackTrip }: Props = $props();
+  let { net, lineMap, timetable, initialLineCode = '', onTrackTrip }: Props = $props();
 
   let searchText = $state('');
   let selectedLineCode = $state('');
   let selectedDir = $state('');
 
+  // High-contrast M3 ring colors for distinct short-turn termini
+  const RING_COLORS = ['#eab308', '#0ea5e9', '#ec4899', '#a855f7', '#f97316'];
+
   const station = $derived(
     appState.timetableStationId !== null ? (net.stations[appState.timetableStationId] ?? null) : null,
   );
 
-  // Sync line & direction defaults when station or timetable changes
+  const stationLines = $derived(
+    station
+      ? station.lines
+          .map((lc) => lineMap.get(lc))
+          .filter((l): l is LineInfo => l !== undefined)
+      : [],
+  );
+
+  // Sync line when station or initialLineCode changes
   $effect(() => {
     if (!station) return;
-    if (!selectedLineCode || !station.lines.includes(selectedLineCode)) {
+    if (initialLineCode && station.lines.includes(initialLineCode)) {
+      selectedLineCode = initialLineCode;
+    } else if (!selectedLineCode || !station.lines.includes(selectedLineCode)) {
       selectedLineCode = station.lines[0] ?? '';
     }
   });
 
-  const directions = $derived.by(() => {
-    if (!station || !timetable || !selectedLineCode) return [] as string[];
+  const activeLine = $derived(selectedLineCode ? (lineMap.get(selectedLineCode) ?? null) : null);
+  const heroColor = $derived(
+    activeLine ? (appState.darkMode ? activeLine.darkColor : activeLine.color) : '#0B173B',
+  );
+  const m3Style = $derived(buildM3StyleVars(activeLine?.color ?? '#0B173B', appState.darkMode));
+
+  interface DirectionTabInfo {
+    rawDir: string;
+    displayLabel: string;
+    mainTerminusName: string;
+  }
+
+  // Derive clear terminus-based direction labels (e.g. "开往 瀛海方向") instead of generic compass text
+  const directionTabs = $derived.by((): DirectionTabInfo[] => {
+    if (!station || !timetable || !selectedLineCode) return [];
     const dirMap = timetable.stationIndex.get(station.id)?.get(selectedLineCode);
-    return dirMap ? [...dirMap.keys()] : [];
+    if (!dirMap) return [];
+    const out: DirectionTabInfo[] = [];
+    for (const [rawDir, deps] of dirMap.entries()) {
+      const fullDep = deps.find((d) => !d.isShortTurn) ?? deps[0];
+      const termName = fullDep ? (net.stations[fullDep.terminusStationId]?.name ?? '') : '';
+      const isLoop = activeLine?.isLoop ?? false;
+      const displayLabel = isLoop
+        ? `${rawDir}${termName ? ` · 经 ${termName}` : ''}`
+        : termName
+          ? `开往 ${termName}方向`
+          : rawDir;
+      out.push({ rawDir, displayLabel, mainTerminusName: termName });
+    }
+    return out;
   });
 
   $effect(() => {
-    if (directions.length > 0 && !directions.includes(selectedDir)) {
-      selectedDir = directions[0];
+    if (directionTabs.length > 0 && !directionTabs.some((d) => d.rawDir === selectedDir)) {
+      selectedDir = directionTabs[0].rawDir;
     }
   });
 
-  const departures = $derived.by(() => {
-    if (!station || !timetable || !selectedLineCode || !selectedDir) return [] as StationDeparture[];
+  const activeDirTab = $derived(directionTabs.find((d) => d.rawDir === selectedDir) ?? null);
+
+  const departures = $derived.by((): StationDeparture[] => {
+    if (!station || !timetable || !selectedLineCode || !selectedDir) return [];
     return timetable.stationIndex.get(station.id)?.get(selectedLineCode)?.get(selectedDir) ?? [];
   });
 
-  // Group departures by hour (05..23, 00) — Railbox style
-  const hourGroups = $derived.by(() => {
+  // Assign one distinct clean M3 ring color per short-turn terminus in this direction
+  const shortTurnLegend = $derived.by(() => {
+    const map = new Map<number, { terminusId: number; name: string; color: string }>();
+    for (const d of departures) {
+      if (!d.isShortTurn) continue;
+      if (!map.has(d.terminusStationId)) {
+        const idx = map.size % RING_COLORS.length;
+        map.set(d.terminusStationId, {
+          terminusId: d.terminusStationId,
+          name: net.stations[d.terminusStationId]?.name ?? d.planName,
+          color: RING_COLORS[idx],
+        });
+      }
+    }
+    return map;
+  });
+
+  const nextDep = $derived.by(() => {
+    const now = appState.clockSec;
+    return departures.find((d) => d.departSec >= now) ?? departures[0] ?? null;
+  });
+
+  const nextDiffMin = $derived(
+    nextDep ? Math.max(0, Math.round((nextDep.departSec - appState.clockSec) / 60)) : 0,
+  );
+
+  interface HourRowEntry {
+    hr: number;
+    hrLabel: string;
+    items: Array<{
+      dep: StationDeparture;
+      mm: string;
+      isNext: boolean;
+      ringColor: string | null;
+      title: string;
+    }>;
+  }
+
+  const hourRows = $derived.by((): HourRowEntry[] => {
     const groups = new Map<number, StationDeparture[]>();
     for (const d of departures) {
       const hr = Math.floor(d.departSec / 3600);
@@ -59,13 +140,25 @@
       list.push(d);
       groups.set(hr, list);
     }
-    return [...groups.entries()].sort((a, b) => a[0] - b[0]);
-  });
-
-  // Find next upcoming departure after current virtual clock
-  const nextDep = $derived.by(() => {
-    const now = appState.clockSec;
-    return departures.find((d) => d.departSec >= now) ?? departures[0] ?? null;
+    const nextTripIdx = nextDep?.tripIndex ?? -1;
+    return [...groups.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([hr, list]) => ({
+        hr,
+        hrLabel: String(hr % 24).padStart(2, '0'),
+        items: list.map((dep) => {
+          const mm = String(Math.floor((dep.departSec % 3600) / 60)).padStart(2, '0');
+          const legend = dep.isShortTurn ? shortTurnLegend.get(dep.terminusStationId) : undefined;
+          const termName = net.stations[dep.terminusStationId]?.name ?? '';
+          return {
+            dep,
+            mm,
+            isNext: dep.tripIndex === nextTripIdx,
+            ringColor: legend?.color ?? null,
+            title: `${formatClockHM(dep.departSec)} · ${dep.isShortTurn ? `区间车（终点：${termName}）` : `全程车（终点：${termName}）`} — 点击追踪`,
+          };
+        }),
+      }));
   });
 
   const searchResults = $derived.by(() => {
@@ -91,35 +184,49 @@
   <div class="tt-backdrop" role="presentation" onclick={close}>
     <div
       class="tt-modal"
+      style={m3Style}
       role="dialog"
       aria-modal="true"
-      aria-label="站点分方向时刻表"
+      aria-label="站点列车时刻表"
       tabindex="-1"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.key === 'Escape' && close()}
     >
-      <div class="tt-header">
-        <div class="tt-title-block">
-          <h3>{station ? `${station.name} · 时刻表` : '查询站点时刻表'}</h3>
-          <span class="tt-hint">参考 Railbox / Beijing-Subway-Tools · 点击任意班次可在地图追踪该车</span>
+      <!-- Dynamic Large Line-Color M3 Hero Header (smoothly re-themes when switching lines!) -->
+      <div class="tt-hero" style:background={heroColor}>
+        <div class="hero-main">
+          {#if activeLine}
+            <div class="line-emblem tabular-nums">{activeLine.shortName}</div>
+          {/if}
+          <div class="hero-titles">
+            <h3>{station ? `${station.name}站 · 列车时刻表` : '车站列车时刻表'}</h3>
+            {#if station?.enName}
+              <span class="hero-en">{station.enName}{activeLine ? ` · ${activeLine.name}` : ''}</span>
+            {/if}
+          </div>
         </div>
-        <button class="tt-close" onclick={close} aria-label="关闭">✕</button>
+        <button class="tt-close" onclick={close} aria-label="关闭">
+          <Icon name="close" size={20} />
+        </button>
       </div>
 
-      <!-- Quick station switcher -->
-      <div class="tt-search-row">
-        <input
-          type="text"
-          placeholder="搜索并切换任意车站（如：新发地、西直门、国贸、北京西站）"
-          bind:value={searchText}
-        />
-        <div class="cal-switch">
+      <!-- Controls Bar: Station Switcher + Weekday/Weekend M3 Segmented Control -->
+      <div class="tt-controls">
+        <div class="tt-search-box">
+          <Icon name="search" size={17} />
+          <input
+            type="text"
+            placeholder="切换车站（如：安华桥、新发地、西直门）"
+            bind:value={searchText}
+          />
+        </div>
+        <div class="cal-switch" role="group" aria-label="日期类型">
           <button
-            class:active={appState.calendar === 'weekday'}
+            class={['cal-btn', { active: appState.calendar === 'weekday' }]}
             onclick={() => (appState.calendar = 'weekday')}
-          >平日（工作日）</button>
+          >工作日</button>
           <button
-            class:active={appState.calendar === 'weekend'}
+            class={['cal-btn', { active: appState.calendar === 'weekend' }]}
             onclick={() => (appState.calendar = 'weekend')}
           >双休日</button>
         </div>
@@ -127,8 +234,9 @@
 
       {#if searchResults.length > 0}
         <div class="st-picker-list">
-          {#each searchResults as s}
+          {#each searchResults as s (s.id)}
             <button
+              class="picker-chip"
               onclick={() => {
                 appState.timetableStationId = s.id;
                 searchText = '';
@@ -142,89 +250,101 @@
       {/if}
 
       {#if station}
-        <!-- Line chips -->
-        <div class="chip-row">
-          {#each station.lines as lc}
-            {@const line = lineMap.get(lc)}
-            {#if line}
-              <button
-                class="line-tab"
-                class:active={selectedLineCode === lc}
-                style:--line-col={appState.darkMode ? line.darkColor : line.color}
-                onclick={() => (selectedLineCode = lc)}
-              >
-                {line.name}
-              </button>
-            {/if}
-          {/each}
+        <!-- Line Switcher + Terminus Direction Bar -->
+        <div class="selectors-wrap">
+          {#if stationLines.length > 1}
+            <div class="line-row">
+              {#each stationLines as line (line.code)}
+                <button
+                  class={['line-chip', { active: selectedLineCode === line.code }]}
+                  style:--chip-col={appState.darkMode ? line.darkColor : line.color}
+                  onclick={() => (selectedLineCode = line.code)}
+                >
+                  <span class="chip-dot"></span>
+                  <span>{line.name}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+
+          {#if directionTabs.length > 0}
+            <div class="dir-row">
+              {#each directionTabs as dt (dt.rawDir)}
+                <button
+                  class={['dir-tab', { active: selectedDir === dt.rawDir }]}
+                  onclick={() => (selectedDir = dt.rawDir)}
+                >
+                  {dt.displayLabel}
+                </button>
+              {/each}
+            </div>
+          {/if}
         </div>
 
-        <!-- Direction tabs -->
-        {#if directions.length > 0}
-          <div class="dir-row">
-            {#each directions as dir}
-              <button
-                class="dir-tab"
-                class:active={selectedDir === dir}
-                onclick={() => (selectedDir = dir)}
-              >
-                {dir}
-              </button>
-            {/each}
-          </div>
-        {/if}
-
-        <!-- Next departure summary & short-turn legend -->
+        <!-- Next Departure M3 Tonal Highlight Banner -->
         {#if nextDep}
-          {@const diffMin = Math.max(0, Math.round((nextDep.departSec - appState.clockSec) / 60))}
           <div class="next-banner">
-            <div>
-              <span class="next-lbl">下一班车</span>
-              <strong class="tabular-nums">{formatClockHM(nextDep.departSec)}</strong>
+            <div class="next-left">
+              <span class="next-tag">下一班</span>
+              <strong class="next-time tabular-nums">{formatClockHM(nextDep.departSec)}</strong>
               <span class="next-cd tabular-nums">
-                {nextDep.departSec >= appState.clockSec ? `（约 ${diffMin} 分钟后）` : '（明日首班）'}
+                {nextDep.departSec >= appState.clockSec ? `${nextDiffMin} 分钟后` : '明日首班'}
               </span>
               {#if nextDep.isShortTurn}
-                <span class="short-badge">区间车 → {net.stations[nextDep.terminusStationId]?.name}</span>
-              {:else}
-                <span class="full-badge">全程 → {net.stations[nextDep.terminusStationId]?.name}</span>
+                <span class="status-pill short">
+                  区间车 · 终到 {net.stations[nextDep.terminusStationId]?.name}
+                </span>
+              {:else if activeDirTab?.mainTerminusName}
+                <span class="status-pill full">全程 · 终到 {activeDirTab.mainTerminusName}</span>
               {/if}
             </div>
-            <button class="track-next" onclick={() => pickTrain(nextDep)}>追踪此车</button>
+            <button class="track-btn" onclick={() => pickTrain(nextDep)}>
+              <Icon name="train" size={15} />
+              <span>追踪此车</span>
+            </button>
           </div>
         {/if}
 
-        <!-- Hour-by-hour Railbox grid -->
+        <!-- Clean Zebra-Striped Hour Grid with M3 Circular Ring Badges for Short-Turn Trains -->
         <div class="tt-scroll">
           {#if appState.timetableLoading || !timetable}
-            <div class="empty-msg">正在加载{appState.calendar === 'weekday' ? '平日' : '双休日'}时刻表…</div>
-          {:else if hourGroups.length === 0}
+            <div class="empty-msg">正在加载{appState.calendar === 'weekday' ? '工作日' : '双休日'}时刻表…</div>
+          {:else if hourRows.length === 0}
             <div class="empty-msg">该线路此方向暂无发车数据（可能为终点下客站）</div>
           {:else}
-            {#each hourGroups as [hr, list]}
-              <div class="hour-row">
-                <div class="hour-col tabular-nums">{String(hr % 24).padStart(2, '0')}</div>
+            {#each hourRows as row, rIdx (row.hr)}
+              <div class={['hour-row', { zebra: rIdx % 2 === 1 }]}>
+                <div class="hour-col tabular-nums">{row.hrLabel}</div>
                 <div class="mins-col">
-                  {#each list as dep}
-                    {@const mm = String(Math.floor((dep.departSec % 3600) / 60)).padStart(2, '0')}
-                    {@const isNext = nextDep?.tripIndex === dep.tripIndex}
+                  {#each row.items as item (item.dep.tripIndex)}
                     <button
-                      class="min-cell tabular-nums"
-                      class:short-turn={dep.isShortTurn}
-                      class:is-next={isNext}
-                      onclick={() => pickTrain(dep)}
-                      title={`${formatClockHM(dep.departSec)} · ${dep.planName}（终点：${net.stations[dep.terminusStationId]?.name ?? ''}）— 点击在地图追踪`}
+                      class={['min-btn tabular-nums', { 'has-ring': item.ringColor !== null, 'is-next': item.isNext }]}
+                      style:--ring-col={item.ringColor ?? 'transparent'}
+                      onclick={() => pickTrain(item.dep)}
+                      title={item.title}
                     >
-                      <span class="mm">{mm}</span>
-                      {#if dep.isShortTurn}
-                        <span class="st-sub">区·{(net.stations[dep.terminusStationId]?.name ?? '').slice(0, 3)}</span>
-                      {/if}
+                      {item.mm}
                     </button>
                   {/each}
                 </div>
               </div>
             {/each}
           {/if}
+        </div>
+
+        <!-- Clean M3 Bottom Legend (Short-turn colored circle rings + usage tip) -->
+        <div class="tt-footer">
+          {#if shortTurnLegend.size > 0}
+            <div class="legend-rings">
+              {#each [...shortTurnLegend.values()] as entry (entry.terminusId)}
+                <span class="ring-legend-item">
+                  <span class="legend-circle" style:border-color={entry.color}></span>
+                  <span>区间车终到 <strong>{entry.name}</strong></span>
+                </span>
+              {/each}
+            </div>
+          {/if}
+          <span class="footer-tip">点击任意发车分钟可在地图实时追踪该趟列车</span>
         </div>
       {/if}
     </div>
@@ -237,35 +357,31 @@
     inset: 0;
     z-index: 62;
     background: rgba(6, 12, 30, 0.56);
-    backdrop-filter: blur(6px);
+    backdrop-filter: blur(8px);
     display: grid;
     place-items: center;
     padding: 14px;
   }
 
   .tt-modal {
-    width: min(740px, 100%);
-    max-height: 86vh;
+    width: min(760px, 100%);
+    max-height: 88vh;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 18px;
-    border-radius: 26px;
-    background: #ffffff;
-    color: #0f172a;
-    box-shadow: 0 24px 60px rgba(4, 10, 28, 0.42);
-    animation: modalIn 220ms var(--m3-easing-emphasized-decel);
+    overflow: hidden;
+    border-radius: 28px;
+    background: var(--md-surface-container);
+    color: var(--md-on-surface);
+    border: 1px solid var(--md-outline-variant);
+    box-shadow: 0 24px 64px rgba(4, 10, 28, 0.44);
+    animation: modalSpring 260ms var(--m3-easing-emphasized-decel);
+    transition: background-color 260ms var(--m3-easing-standard);
   }
 
-  :global(:root[data-theme='dark']) .tt-modal {
-    background: #141c2f;
-    color: #e6ecff;
-  }
-
-  @keyframes modalIn {
+  @keyframes modalSpring {
     from {
       opacity: 0;
-      transform: translateY(14px) scale(0.96);
+      transform: translateY(18px) scale(0.95);
     }
     to {
       opacity: 1;
@@ -273,49 +389,91 @@
     }
   }
 
-  .tt-header {
+  /* Dynamic Full-Bleed Line Color Hero */
+  .tt-hero {
     display: flex;
+    align-items: center;
     justify-content: space-between;
-    align-items: flex-start;
-    gap: 10px;
+    gap: 12px;
+    padding: 18px 20px;
+    color: #ffffff;
+    transition: background-color 300ms var(--m3-easing-standard);
   }
 
-  .tt-title-block h3 {
+  .hero-main {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .line-emblem {
+    min-width: 48px;
+    height: 48px;
+    padding: 0 10px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.2);
+    border: 1.5px solid rgba(255, 255, 255, 0.42);
+    display: grid;
+    place-items: center;
+    font-size: 20px;
+    font-weight: 800;
+    color: #ffffff;
+    flex-shrink: 0;
+  }
+
+  .hero-titles h3 {
     margin: 0;
-    font-size: 18px;
+    font-size: 20px;
     font-weight: 700;
+    letter-spacing: 0.2px;
   }
 
-  .tt-hint {
-    font-size: 11.5px;
-    opacity: 0.68;
+  .hero-en {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.86);
   }
 
   .tt-close {
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     border-radius: 999px;
     border: 0;
-    background: rgba(128, 140, 170, 0.16);
-    color: inherit;
+    background: rgba(0, 0, 0, 0.2);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
+    flex-shrink: 0;
   }
 
-  .tt-search-row {
+  .tt-controls {
     display: flex;
-    gap: 8px;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 18px 8px;
     flex-wrap: wrap;
   }
 
-  .tt-search-row input {
+  .tt-search-box {
     flex: 1;
-    min-width: 190px;
-    height: 38px;
-    padding: 0 12px;
-    border-radius: 12px;
-    border: 1px solid rgba(100, 116, 155, 0.28);
-    background: rgba(100, 116, 155, 0.08);
-    color: inherit;
+    min-width: 200px;
+    height: 40px;
+    padding: 0 14px;
+    border-radius: 999px;
+    background: var(--md-surface-highest);
+    color: var(--md-on-surface-variant);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .tt-search-box input {
+    flex: 1;
+    border: 0;
+    background: transparent;
+    color: var(--md-on-surface);
     font-size: 13px;
     outline: none;
   }
@@ -323,247 +481,297 @@
   .cal-switch {
     display: inline-flex;
     padding: 3px;
-    border-radius: 12px;
-    background: rgba(100, 116, 155, 0.14);
-    gap: 3px;
+    border-radius: 999px;
+    background: var(--md-surface-highest);
+    gap: 2px;
   }
 
-  .cal-switch button {
+  .cal-btn {
     border: 0;
-    padding: 0 12px;
-    height: 32px;
-    border-radius: 9px;
+    padding: 0 14px;
+    height: 34px;
+    border-radius: 999px;
     background: transparent;
-    color: inherit;
-    font-size: 12px;
+    color: var(--md-on-surface-variant);
+    font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;
+    transition: all 200ms var(--m3-easing-standard);
   }
 
-  .cal-switch button.active {
-    background: #1d4ed8;
-    color: #fff;
+  .cal-btn.active {
+    background: var(--md-primary);
+    color: var(--md-on-primary);
   }
 
   .st-picker-list {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+    padding: 0 18px 8px;
   }
 
-  .st-picker-list button {
+  .picker-chip {
     display: inline-flex;
     gap: 6px;
     align-items: center;
-    padding: 6px 10px;
-    border-radius: 10px;
-    border: 1px solid rgba(37, 99, 235, 0.26);
-    background: rgba(37, 99, 235, 0.08);
-    color: inherit;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--md-outline-variant);
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
     font-size: 12px;
     cursor: pointer;
   }
 
-  .chip-row,
+  .selectors-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 2px 18px 10px;
+  }
+
+  .line-row,
   .dir-row {
     display: flex;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
   }
 
-  .line-tab {
-    padding: 6px 12px;
-    border-radius: 10px;
-    border: 2px solid var(--line-col);
+  .line-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 13px;
+    border-radius: 999px;
+    border: 1.5px solid var(--chip-col);
     background: transparent;
-    color: inherit;
+    color: var(--md-on-surface);
     font-size: 12.5px;
     font-weight: 700;
     cursor: pointer;
-    transition: all 160ms;
+    transition: all 200ms var(--m3-easing-standard);
   }
 
-  .line-tab.active {
-    background: var(--line-col);
-    color: #fff;
+  .chip-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--chip-col);
+  }
+
+  .line-chip.active {
+    background: var(--chip-col);
+    color: #ffffff;
+  }
+
+  .line-chip.active .chip-dot {
+    background: #ffffff;
   }
 
   .dir-tab {
-    padding: 6px 14px;
-    border-radius: 999px;
-    border: 1px solid rgba(100, 116, 155, 0.25);
-    background: rgba(100, 116, 155, 0.08);
-    color: inherit;
-    font-size: 12.5px;
-    font-weight: 600;
+    flex: 1;
+    min-width: 150px;
+    height: 38px;
+    padding: 0 16px;
+    border-radius: 14px;
+    border: 1px solid var(--md-outline-variant);
+    background: var(--md-surface-low);
+    color: var(--md-on-surface-variant);
+    font-size: 13px;
+    font-weight: 700;
     cursor: pointer;
+    transition: all 220ms var(--m3-easing-standard);
   }
 
   .dir-tab.active {
-    background: #0b173b;
-    color: #fff;
-    border-color: transparent;
-  }
-
-  :global(:root[data-theme='dark']) .dir-tab.active {
-    background: #3b82f6;
+    background: var(--md-primary-container);
+    color: var(--md-on-primary-container);
+    border-color: var(--md-primary);
   }
 
   .next-banner {
+    margin: 0 18px 10px;
+    padding: 10px 14px;
+    border-radius: 18px;
+    background: var(--md-primary-container);
+    color: var(--md-on-primary-container);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 10px 14px;
-    border-radius: 14px;
-    background: rgba(37, 99, 235, 0.1);
-    font-size: 13px;
     flex-wrap: wrap;
+    transition: background-color 260ms var(--m3-easing-standard);
   }
 
-  .next-lbl {
-    font-size: 11.5px;
-    opacity: 0.72;
-    margin-right: 6px;
+  .next-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 13px;
+  }
+
+  .next-tag {
+    font-size: 11px;
+    font-weight: 700;
+    opacity: 0.8;
+  }
+
+  .next-time {
+    font-size: 18px;
+    font-weight: 800;
   }
 
   .next-cd {
     font-size: 12px;
-    opacity: 0.8;
-    margin-right: 8px;
+    opacity: 0.85;
   }
 
-  .short-badge {
-    display: inline-block;
-    padding: 2px 8px;
+  .status-pill {
+    padding: 2px 9px;
     border-radius: 999px;
     font-size: 11px;
     font-weight: 700;
-    background: rgba(217, 119, 6, 0.18);
-    color: #b45309;
+    background: rgba(0, 0, 0, 0.1);
   }
 
-  .full-badge {
-    display: inline-block;
-    padding: 2px 8px;
+  .track-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 34px;
+    padding: 0 14px;
     border-radius: 999px;
-    font-size: 11px;
-    font-weight: 600;
-    background: rgba(22, 163, 74, 0.15);
-    color: #15803d;
-  }
-
-  :global(:root[data-theme='dark']) .short-badge {
-    color: #fcd34d;
-  }
-
-  :global(:root[data-theme='dark']) .full-badge {
-    color: #86efac;
-  }
-
-  .track-next {
     border: 0;
-    border-radius: 999px;
-    padding: 6px 12px;
-    background: #1d4ed8;
-    color: #fff;
+    background: var(--md-primary);
+    color: var(--md-on-primary);
     font-size: 12px;
     font-weight: 700;
     cursor: pointer;
   }
 
+  /* Clean Zebra-Striped Compact Hour Grid */
   .tt-scroll {
     flex: 1;
     overflow-y: auto;
-    border-radius: 16px;
-    border: 1px solid rgba(100, 116, 155, 0.18);
-    padding: 6px;
+    margin: 0 18px;
+    border-radius: 20px;
+    border: 1px solid var(--md-outline-variant);
+    background: var(--md-surface-low);
   }
 
   .empty-msg {
-    padding: 36px 16px;
+    padding: 40px 16px;
     text-align: center;
-    opacity: 0.65;
+    color: var(--md-on-surface-variant);
     font-size: 13px;
   }
 
   .hour-row {
     display: flex;
-    border-bottom: 1px solid rgba(100, 116, 155, 0.12);
-    padding: 6px 4px;
+    align-items: flex-start;
+    padding: 7px 10px;
     gap: 10px;
   }
 
-  .hour-row:last-child {
-    border-bottom: 0;
+  .hour-row.zebra {
+    background: var(--md-surface-high);
   }
 
   .hour-col {
-    width: 36px;
+    width: 34px;
+    height: 30px;
     flex-shrink: 0;
-    font-size: 16px;
-    font-weight: 700;
-    opacity: 0.72;
-    padding-top: 3px;
-    text-align: center;
+    border-radius: 10px;
+    background: var(--md-primary-container);
+    color: var(--md-on-primary-container);
+    font-size: 14px;
+    font-weight: 800;
+    display: grid;
+    place-items: center;
   }
 
   .mins-col {
     display: flex;
     flex-wrap: wrap;
-    gap: 5px;
+    gap: 4px 5px;
     flex: 1;
-  }
-
-  .min-cell {
-    display: inline-flex;
-    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    min-width: 36px;
-    padding: 4px 6px;
-    border-radius: 9px;
-    border: 1px solid transparent;
-    background: rgba(100, 116, 155, 0.09);
-    color: inherit;
-    cursor: pointer;
-    transition: all 140ms;
   }
 
-  .min-cell:hover {
-    background: rgba(37, 99, 235, 0.18);
-    transform: translateY(-1px);
-  }
-
-  .min-cell .mm {
+  .min-btn {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background: transparent;
+    color: var(--md-on-surface);
     font-size: 13.5px;
+    font-weight: 600;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: all 160ms var(--m3-easing-standard);
+  }
+
+  .min-btn:hover {
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+    transform: scale(1.1);
+  }
+
+  /* Clean M3 Circle Ring Badge for Short-Turn Trains (inspired by Image 8, refined in M3!) */
+  .min-btn.has-ring {
+    border-color: var(--ring-col);
     font-weight: 700;
-    line-height: 1.1;
   }
 
-  .min-cell.short-turn {
-    border-color: rgba(217, 119, 6, 0.55);
-    background: rgba(217, 119, 6, 0.12);
+  .min-btn.is-next {
+    background: var(--md-primary);
+    color: var(--md-on-primary);
+    font-weight: 800;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
   }
 
-  .min-cell .st-sub {
-    font-size: 9px;
-    font-weight: 700;
-    color: #b45309;
-    line-height: 1.1;
+  /* Clean Compact Bottom Legend Bar */
+  .tt-footer {
+    padding: 12px 18px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--md-on-surface-variant);
   }
 
-  :global(:root[data-theme='dark']) .min-cell .st-sub {
-    color: #fcd34d;
+  .legend-rings {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
   }
 
-  .min-cell.is-next {
-    background: #1d4ed8;
-    color: #fff;
-    box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.45);
+  .ring-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--md-on-surface);
   }
 
-  .min-cell.is-next .st-sub {
-    color: #fde68a;
+  .legend-circle {
+    width: 14px;
+    height: 14px;
+    border-radius: 999px;
+    border: 2.2px solid currentColor;
+    display: inline-block;
+  }
+
+  .footer-tip {
+    font-size: 11px;
+    opacity: 0.78;
+    margin-left: auto;
   }
 </style>

@@ -2,6 +2,7 @@
   import { appState } from '../core/layerStore.svelte';
   import type { MobileTab, SpeedOption } from '../core/types';
   import { formatClockHMS } from './formatters';
+  import Icon from './Icon.svelte';
 
   interface Props {
     activeTrainCount: number;
@@ -41,26 +42,26 @@
   }
 </script>
 
-<!-- Mobile floating mini-clock strip when Live Trains mode is active -->
+<!-- Mobile floating M3 Clock Mini-Sheet when Live Trains mode is active -->
 {#if appState.showLiveTrains}
   <div class="mobile-clock-strip" role="region" aria-label="实时车辆时钟控制">
     <div class="m-clock-top">
       <button
-        class="icon-pill"
+        class="m-play-fab"
         onclick={() => (appState.isPlaying = !appState.isPlaying)}
         aria-label={appState.isPlaying ? '暂停' : '播放'}
       >
-        {appState.isPlaying ? '⏸' : '▶'}
+        <Icon name={appState.isPlaying ? 'pause' : 'play'} size={18} />
       </button>
       <span class="clock-readout tabular-nums">{formatClockHMS(appState.clockSec)}</span>
       <button
-        class="chip-mini"
+        class="m-chip"
         onclick={() => (appState.calendar = appState.calendar === 'weekday' ? 'weekend' : 'weekday')}
       >
         {appState.calendar === 'weekday' ? '平日' : '双休日'}
       </button>
       <button
-        class="chip-mini tabular-nums"
+        class="m-chip tabular-nums"
         onclick={() => {
           const idx = speeds.indexOf(appState.speed);
           appState.speed = speeds[(idx + 1) % speeds.length];
@@ -83,258 +84,320 @@
   </div>
 {/if}
 
-<!-- Desktop Top-Layer Bottom Dock Bar (replaces Figure 1 PDF banner cleanly as native UI) -->
-<header class="desktop-dock" aria-label="主控制底栏">
-  <!-- Brand block preserving Figure 1 light lattice + "北京" + BIRT monogram + deep indigo heritage -->
+<!-- Desktop Top-Layer Bottom Dock faithfully restoring BJMINI.ai Figure 1 + Image 9 Emblem -->
+<header class="desktop-dock-wrap" aria-label="主控制底栏">
+  <!-- Protruding Image 9 Scalloped BIRT Monogram Emblem straddling the top seam! -->
   <button
-    class="brand-strip"
+    class="seam-emblem"
     onclick={() => (appState.showLegendDialog = true)}
-    title="查看图例示意、注意事项与版本信息"
+    title="北京轨道交通时间图 · 图例与说明"
   >
-    <span class="beijing-emblem">
-      <span class="beijing-calligraphy">北京</span>
-    </span>
-    <span class="brand-meta">
-      <span class="brand-title">北京轨道交通时间图</span>
-      <span class="brand-sub tabular-nums">Time Map of BIRT · v2.1.2612.1</span>
-    </span>
+    <img src="./favicon.svg" alt="BIRT 徽标" width="44" height="44" />
   </button>
 
-  <!-- Center: Mutually Exclusive Mode Switcher (区间用时 ⊕ 实时车辆) + Expandable Live Clock -->
-  <div class="dock-center">
-    <div class="m3-segmented" role="group" aria-label="互斥图层模式">
-      <button
-        class="seg-btn"
-        class:active={appState.showIntervalTimes}
-        onclick={() => appState.toggleIntervalTimes()}
-        title="开启/关闭区间用时六边形标牌（与实时车辆互斥）"
-      >
-        <span class="seg-dot hex"></span>
-        区间用时
-      </button>
-      <button
-        class="seg-btn"
-        class:active={appState.showLiveTrains}
-        onclick={() => appState.toggleLiveTrains()}
-        title="开启/关闭时刻表实时车辆层（与区间用时互斥）"
-      >
-        <span class="seg-dot train"></span>
-        实时车辆
-      </button>
-    </div>
+  <div class="desktop-dock">
+    <!-- Left Light-Lattice Panel with authentic extracted "北京" Calligraphy SVG -->
+    <button
+      class="brand-lattice-left"
+      onclick={() => (appState.showLegendDialog = true)}
+      title="查看图例示意、注意事项与版本信息"
+    >
+      <img
+        src="./assets/beijing-calligraphy.svg"
+        alt="北京"
+        class="beijing-svg"
+      />
+    </button>
 
-    {#if appState.showLiveTrains}
-      <div class="clock-deck">
-        <button
-          class="dock-btn play-btn"
-          onclick={() => (appState.isPlaying = !appState.isPlaying)}
-          title={appState.isPlaying ? '暂停时间流逝' : '继续时间流逝'}
-        >
-          {appState.isPlaying ? '⏸' : '▶'}
-        </button>
+    <!-- Right Deep-Indigo Lattice Main Bar -->
+    <div class="dock-indigo-body">
+      <button
+        class="title-block"
+        onclick={() => (appState.showLegendDialog = true)}
+        title="查看图例示意、注意事项与版本信息"
+      >
+        <span class="brand-title">北京轨道交通时间图</span>
+        <span class="brand-sub tabular-nums">Time Map of BIRT · v2.1.2612.1</span>
+      </button>
 
-        <div class="slider-group">
-          <div class="slider-meta">
-            <span class="clock-readout tabular-nums">{formatClockHMS(appState.clockSec)}</span>
-            <span class="train-count tabular-nums">
-              {appState.timetableLoading ? '加载时刻表…' : `${activeTrainCount} 辆运行中`}
-            </span>
-          </div>
-          <input
-            class="time-slider"
-            type="range"
-            min="0"
-            max="86399"
-            step="15"
-            value={Math.floor(appState.clockSec)}
-            oninput={handleClockInput}
-            aria-label="时间轴 00:00 到 24:00"
-          />
+      <!-- Mutually Exclusive M3 Segmented Control (区间用时 ⊕ 实时车辆) + Live Clock Deck -->
+      <div class="dock-center">
+        <div class="m3-segmented" role="group" aria-label="互斥图层模式">
+          <button
+            class={['seg-btn', { active: appState.showIntervalTimes }]}
+            onclick={() => appState.toggleIntervalTimes()}
+            title="开启/关闭区间用时层（与实时车辆互斥）"
+          >
+            <Icon name="timer" size={16} />
+            <span>区间用时</span>
+          </button>
+          <button
+            class={['seg-btn', { active: appState.showLiveTrains }]}
+            onclick={() => appState.toggleLiveTrains()}
+            title="开启/关闭时刻表实时车辆层（与区间用时互斥）"
+          >
+            <Icon name="train" size={16} />
+            <span>实时车辆</span>
+          </button>
         </div>
 
-        <div class="cal-toggle" role="group" aria-label="时刻表日期类型">
-          <button
-            class="cal-btn"
-            class:active={appState.calendar === 'weekday'}
-            onclick={() => (appState.calendar = 'weekday')}
-          >平日</button>
-          <button
-            class="cal-btn"
-            class:active={appState.calendar === 'weekend'}
-            onclick={() => (appState.calendar = 'weekend')}
-          >双休</button>
-        </div>
-
-        <div class="speed-group" role="group" aria-label="时间流逝倍速">
-          {#each speeds as sp}
+        {#if appState.showLiveTrains}
+          <div class="clock-deck">
             <button
-              class="spd-btn tabular-nums"
-              class:active={appState.speed === sp}
-              onclick={() => (appState.speed = sp)}
-            >{sp}×</button>
-          {/each}
-        </div>
+              class="dock-icon-btn play-btn"
+              onclick={() => (appState.isPlaying = !appState.isPlaying)}
+              title={appState.isPlaying ? '暂停时间流逝' : '继续时间流逝'}
+            >
+              <Icon name={appState.isPlaying ? 'pause' : 'play'} size={18} />
+            </button>
 
-        <button class="dock-btn now-btn" onclick={() => appState.syncClockToNow()} title="同步当前北京时间">
-          此刻
+            <div class="slider-group">
+              <div class="slider-meta">
+                <span class="clock-readout tabular-nums">{formatClockHMS(appState.clockSec)}</span>
+                <span class="train-count tabular-nums">
+                  {appState.timetableLoading ? '加载时刻表…' : `${activeTrainCount} 辆运行中`}
+                </span>
+              </div>
+              <input
+                class="time-slider"
+                type="range"
+                min="0"
+                max="86399"
+                step="15"
+                value={Math.floor(appState.clockSec)}
+                oninput={handleClockInput}
+                aria-label="时间轴 00:00 到 24:00"
+              />
+            </div>
+
+            <div class="cal-toggle" role="group" aria-label="时刻表日期类型">
+              <button
+                class={['cal-btn', { active: appState.calendar === 'weekday' }]}
+                onclick={() => (appState.calendar = 'weekday')}
+              >平日</button>
+              <button
+                class={['cal-btn', { active: appState.calendar === 'weekend' }]}
+                onclick={() => (appState.calendar = 'weekend')}
+              >双休</button>
+            </div>
+
+            <div class="speed-group" role="group" aria-label="时间流逝倍速">
+              {#each speeds as sp}
+                <button
+                  class={['spd-btn tabular-nums', { active: appState.speed === sp }]}
+                  onclick={() => (appState.speed = sp)}
+                >{sp}×</button>
+              {/each}
+            </div>
+
+            <button
+              class="now-btn"
+              onclick={() => appState.syncClockToNow()}
+              title="同步当前北京时间"
+            >
+              此刻
+            </button>
+          </div>
+        {/if}
+      </div>
+
+      <!-- Right M3 Action Controls -->
+      <div class="dock-actions">
+        <button
+          class={['dock-btn', { active: appState.showRoutePanel }]}
+          onclick={onOpenRoute}
+        >
+          <Icon name="directions" size={16} />
+          <span>路线</span>
+        </button>
+        <button
+          class={['dock-btn', { active: appState.showTimetableModal }]}
+          onclick={onOpenTimetable}
+        >
+          <Icon name="schedule" size={16} />
+          <span>时刻表</span>
+        </button>
+        <button
+          class={['dock-btn', { active: appState.showLayerDrawer }]}
+          onclick={() => (appState.showLayerDrawer = !appState.showLayerDrawer)}
+        >
+          <Icon name="layers" size={16} />
+          <span>图层</span>
+        </button>
+        <button
+          class={['dock-btn', { active: appState.showLegendDialog }]}
+          onclick={() => (appState.showLegendDialog = true)}
+        >
+          <Icon name="info" size={16} />
+          <span>图例</span>
+        </button>
+        <button
+          class="dock-icon-btn"
+          onclick={() => appState.toggleDarkMode()}
+          title={appState.darkMode ? '切换浅色模式' : '切换暗黑模式'}
+        >
+          <Icon name={appState.darkMode ? 'light_mode' : 'dark_mode'} size={18} />
+        </button>
+        <button class="dock-icon-btn" onclick={onResetView} title="重置全图视角">
+          <Icon name="my_location" size={18} />
         </button>
       </div>
-    {/if}
-  </div>
-
-  <!-- Right Action Buttons -->
-  <div class="dock-actions">
-    <button class="dock-btn" onclick={onOpenRoute} class:active={appState.showRoutePanel}>
-      路线
-    </button>
-    <button class="dock-btn" onclick={onOpenTimetable} class:active={appState.showTimetableModal}>
-      时刻表
-    </button>
-    <button
-      class="dock-btn"
-      onclick={() => (appState.showLayerDrawer = !appState.showLayerDrawer)}
-      class:active={appState.showLayerDrawer}
-    >
-      图层
-    </button>
-    <button
-      class="dock-btn"
-      onclick={() => (appState.showLegendDialog = true)}
-      class:active={appState.showLegendDialog}
-    >
-      图例
-    </button>
-    <button
-      class="dock-btn icon-only"
-      onclick={() => appState.toggleDarkMode()}
-      title={appState.darkMode ? '切换浅色模式' : '切换暗黑模式'}
-    >
-      {appState.darkMode ? '☀' : '☾'}
-    </button>
-    <button class="dock-btn icon-only" onclick={onResetView} title="重置全图视角">
-      ⌖
-    </button>
+    </div>
   </div>
 </header>
 
-<!-- Mobile Top-Layer Material Design 3 Navigation Bar (TabBar) -->
+<!-- Mobile Top-Layer Authentic Material Design 3 Navigation Bar -->
 <nav class="mobile-tabbar" aria-label="移动端主导航">
   <button
-    class="m-tab"
-    class:active={appState.activeMobileTab === 'map'}
+    class={['m-tab', { active: appState.activeMobileTab === 'map' }]}
     onclick={() => handleMobileTab('map')}
   >
-    <span class="m-tab-pill">🗺</span>
+    <span class="m-tab-pill"><Icon name="map" size={22} /></span>
     <span class="m-tab-label">时间图</span>
   </button>
   <button
-    class="m-tab"
-    class:active={appState.activeMobileTab === 'route'}
+    class={['m-tab', { active: appState.activeMobileTab === 'route' }]}
     onclick={() => handleMobileTab('route')}
   >
-    <span class="m-tab-pill">🧭</span>
+    <span class="m-tab-pill"><Icon name="directions" size={22} /></span>
     <span class="m-tab-label">路线</span>
   </button>
   <button
-    class="m-tab"
-    class:active={appState.activeMobileTab === 'timetable'}
+    class={['m-tab', { active: appState.activeMobileTab === 'timetable' }]}
     onclick={() => handleMobileTab('timetable')}
   >
-    <span class="m-tab-pill">🕒</span>
+    <span class="m-tab-pill"><Icon name="schedule" size={22} /></span>
     <span class="m-tab-label">时刻表</span>
   </button>
   <button
-    class="m-tab"
-    class:active={appState.activeMobileTab === 'legend'}
+    class={['m-tab', { active: appState.activeMobileTab === 'legend' }]}
     onclick={() => handleMobileTab('legend')}
   >
-    <span class="m-tab-pill">ℹ</span>
+    <span class="m-tab-pill"><Icon name="info" size={22} /></span>
     <span class="m-tab-label">图例</span>
   </button>
 </nav>
 
 <style>
-  /* === Desktop Bottom Dock Bar (Figure 1 Deep Indigo + Lattice Heritage) === */
-  .desktop-dock {
+  /* === Authentic .ai Figure 1 Bottom Dock Wrapper === */
+  .desktop-dock-wrap {
     position: fixed;
-    left: 12px;
-    right: 12px;
+    left: 14px;
+    right: 14px;
     bottom: 12px;
     z-index: 40;
-    height: 64px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 0 12px 0 0;
-    border-radius: 18px;
-    background:
-      radial-gradient(circle at 24px 24px, rgba(255, 255, 255, 0.045) 2px, transparent 2.5px) 0 0 / 24px 24px,
-      linear-gradient(135deg, #0b173b 0%, #10204d 55%, #0a1433 100%);
-    color: var(--on-surface-bar);
-    box-shadow:
-      0 10px 30px rgba(6, 12, 34, 0.34),
-      0 1px 0 rgba(255, 255, 255, 0.12) inset;
-    border: 1px solid rgba(164, 189, 255, 0.22);
-    overflow: hidden;
-    transition: background 260ms var(--m3-easing-standard);
+    height: 68px;
   }
 
-  .brand-strip {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 100%;
-    padding: 0 14px 0 0;
+  .seam-emblem {
+    position: absolute;
+    left: 112px;
+    top: -16px;
+    z-index: 44;
+    width: 44px;
+    height: 44px;
+    padding: 0;
     border: 0;
     background: transparent;
-    color: inherit;
     cursor: pointer;
-    flex-shrink: 0;
-    text-align: left;
+    filter: drop-shadow(0 4px 10px rgba(6, 15, 42, 0.35));
+    transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
   }
 
-  .beijing-emblem {
+  .seam-emblem:hover {
+    transform: scale(1.1) rotate(8deg);
+  }
+
+  .desktop-dock {
+    width: 100%;
     height: 100%;
-    padding: 0 16px;
+    display: flex;
+    align-items: stretch;
+    border-radius: 20px;
+    overflow: hidden;
+    box-shadow:
+      0 12px 34px rgba(6, 13, 38, 0.36),
+      0 1px 0 rgba(255, 255, 255, 0.16) inset;
+    border: 1px solid rgba(173, 198, 255, 0.24);
+  }
+
+  /* Left light blue-grey traditional Beijing window-grille lattice + "北京" calligraphy */
+  .brand-lattice-left {
+    width: 134px;
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: center;
+    padding: 4px 16px 4px 12px;
+    border: 0;
+    border-right: 2px solid rgba(255, 255, 255, 0.55);
+    cursor: pointer;
     background:
-      repeating-linear-gradient(45deg, rgba(16, 42, 102, 0.09) 0 4px, transparent 4px 12px),
-      repeating-linear-gradient(-45deg, rgba(16, 42, 102, 0.09) 0 4px, transparent 4px 12px),
-      linear-gradient(180deg, #e7effb 0%, #d4e2f6 100%);
-    border-right: 2px solid rgba(255, 255, 255, 0.4);
+      linear-gradient(135deg, rgba(16, 48, 108, 0.1) 25%, transparent 25%) -10px 0 / 20px 20px,
+      linear-gradient(225deg, rgba(16, 48, 108, 0.1) 25%, transparent 25%) -10px 0 / 20px 20px,
+      linear-gradient(315deg, rgba(16, 48, 108, 0.08) 25%, transparent 25%) 0 0 / 20px 20px,
+      linear-gradient(45deg, rgba(16, 48, 108, 0.08) 25%, transparent 25%) 0 0 / 20px 20px,
+      linear-gradient(180deg, #e2edf9 0%, #c8dcf2 100%);
+    transition: filter 180ms var(--m3-easing-standard);
   }
 
-  .beijing-calligraphy {
-    font-family: var(--font-display);
-    font-size: 24px;
-    font-weight: 700;
-    letter-spacing: 2px;
-    color: #162b66;
-    line-height: 1;
+  .brand-lattice-left:hover {
+    filter: brightness(1.04);
   }
 
-  .brand-meta {
+  .beijing-svg {
+    height: 46px;
+    width: auto;
+    display: block;
+    filter: drop-shadow(0 1px 2px rgba(10, 25, 68, 0.16));
+  }
+
+  /* Right Deep-Indigo Beijing Lattice Main Control Strip */
+  .dock-indigo-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 12px 0 26px;
+    color: var(--on-surface-bar);
+    background:
+      linear-gradient(135deg, rgba(116, 152, 232, 0.08) 25%, transparent 25%) -12px 0 / 24px 24px,
+      linear-gradient(225deg, rgba(116, 152, 232, 0.08) 25%, transparent 25%) -12px 0 / 24px 24px,
+      linear-gradient(315deg, rgba(116, 152, 232, 0.06) 25%, transparent 25%) 0 0 / 24px 24px,
+      linear-gradient(45deg, rgba(116, 152, 232, 0.06) 25%, transparent 25%) 0 0 / 24px 24px,
+      linear-gradient(135deg, #0a163a 0%, #102354 55%, #091331 100%);
+  }
+
+  .title-block {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    flex-shrink: 0;
   }
 
   .brand-title {
     font-family: var(--font-display);
-    font-size: 16px;
+    font-size: 17px;
     font-weight: 700;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.6px;
     color: #ffffff;
     line-height: 1.1;
+    white-space: nowrap;
   }
 
   .brand-sub {
-    font-size: 10.5px;
-    color: rgba(214, 226, 255, 0.72);
+    font-size: 10px;
+    color: rgba(206, 222, 255, 0.72);
     line-height: 1;
+    white-space: nowrap;
   }
 
   .dock-center {
@@ -348,8 +411,8 @@
 
   .m3-segmented {
     display: inline-flex;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(196, 214, 255, 0.22);
     border-radius: 999px;
     padding: 3px;
     gap: 2px;
@@ -359,14 +422,14 @@
   .seg-btn {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     height: 34px;
     padding: 0 13px;
     border: 0;
     border-radius: 999px;
     background: transparent;
-    color: rgba(230, 238, 255, 0.82);
-    font-size: 13px;
+    color: rgba(230, 238, 255, 0.86);
+    font-size: 12.5px;
     font-weight: 600;
     white-space: nowrap;
     cursor: pointer;
@@ -374,41 +437,23 @@
   }
 
   .seg-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.11);
   }
 
   .seg-btn.active {
-    background: #dbe6ff;
+    background: #d8e5ff;
     color: #0b173b;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
-  }
-
-  .seg-dot {
-    width: 8px;
-    height: 8px;
-    display: inline-block;
-  }
-
-  .seg-dot.hex {
-    background: currentColor;
-    clip-path: polygon(50% 0%, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%);
-  }
-
-  .seg-dot.train {
-    width: 12px;
-    height: 7px;
-    border-radius: 999px;
-    background: currentColor;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
   }
 
   .clock-deck {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 4px 10px;
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    padding: 5px 10px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(196, 214, 255, 0.18);
     animation: m3Expand 240ms var(--m3-easing-emphasized-decel);
     min-width: 0;
   }
@@ -416,7 +461,7 @@
   @keyframes m3Expand {
     from {
       opacity: 0;
-      transform: scale(0.95) translateY(4px);
+      transform: scale(0.94) translateY(4px);
     }
     to {
       opacity: 1;
@@ -428,7 +473,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    width: clamp(138px, 14vw, 210px);
+    width: clamp(138px, 14vw, 200px);
     flex-shrink: 0;
   }
 
@@ -437,8 +482,7 @@
     justify-content: space-between;
     align-items: baseline;
     gap: 8px;
-    font-size: 11px;
-    line-height: 1.1;
+    line-height: 1.05;
     white-space: nowrap;
   }
 
@@ -452,14 +496,14 @@
 
   .train-count {
     font-size: 10.5px;
-    color: #9dc1ff;
+    color: #a6c8ff;
     white-space: nowrap;
   }
 
   .time-slider {
     width: 100%;
     height: 4px;
-    accent-color: #7ea8ff;
+    accent-color: #8cb4ff;
     cursor: pointer;
     margin: 0;
   }
@@ -467,8 +511,8 @@
   .cal-toggle,
   .speed-group {
     display: inline-flex;
-    background: rgba(0, 0, 0, 0.25);
-    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.28);
+    border-radius: 999px;
     padding: 2px;
     gap: 2px;
   }
@@ -477,11 +521,11 @@
   .spd-btn {
     border: 0;
     background: transparent;
-    color: rgba(226, 236, 255, 0.78);
+    color: rgba(226, 236, 255, 0.8);
     font-size: 11px;
     font-weight: 600;
-    padding: 4px 6px;
-    border-radius: 6px;
+    padding: 4px 7px;
+    border-radius: 999px;
     white-space: nowrap;
     cursor: pointer;
     transition: all 180ms var(--m3-easing-standard);
@@ -489,8 +533,21 @@
 
   .cal-btn.active,
   .spd-btn.active {
-    background: #4e7dff;
+    background: #5b87ff;
     color: #ffffff;
+  }
+
+  .now-btn {
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(196, 214, 255, 0.25);
+    background: rgba(255, 255, 255, 0.1);
+    color: #eef3ff;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
   }
 
   .dock-actions {
@@ -501,10 +558,13 @@
   }
 
   .dock-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     height: 36px;
-    padding: 0 10px;
-    border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(196, 214, 255, 0.18);
     background: rgba(255, 255, 255, 0.08);
     color: #eef3ff;
     font-size: 12.5px;
@@ -514,71 +574,79 @@
     transition: all 180ms var(--m3-easing-standard);
   }
 
-  .dock-btn:hover {
-    background: rgba(255, 255, 255, 0.16);
+  .dock-btn:hover,
+  .dock-icon-btn:hover {
+    background: rgba(255, 255, 255, 0.18);
   }
 
   .dock-btn.active {
-    background: #dbe6ff;
+    background: #d8e5ff;
     color: #0b173b;
     border-color: transparent;
   }
 
-  .dock-btn.icon-only,
-  .play-btn {
+  .dock-icon-btn {
     width: 36px;
+    height: 36px;
     padding: 0;
-    font-size: 15px;
+    border-radius: 999px;
+    border: 1px solid rgba(196, 214, 255, 0.18);
+    background: rgba(255, 255, 255, 0.08);
+    color: #eef3ff;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    cursor: pointer;
+    transition: all 180ms var(--m3-easing-standard);
   }
 
-  .now-btn {
-    height: 28px;
-    padding: 0 8px;
-    font-size: 11px;
+  .play-btn {
+    width: 32px;
+    height: 32px;
+    background: #d8e5ff;
+    color: #0b173b;
+    border: 0;
   }
 
-  /* === Mobile M3 Navigation Bar & Mini Clock === */
   .mobile-tabbar,
   .mobile-clock-strip {
     display: none;
   }
 
-  @media (max-width: 1380px) {
-    .brand-meta {
+  @media (max-width: 1420px) {
+    .title-block {
       display: none;
     }
   }
 
-  @media (max-width: 1120px) {
+  @media (max-width: 1140px) {
     .speed-group {
       display: none;
     }
   }
 
   @media (max-width: 767px) {
-    .desktop-dock {
+    .desktop-dock-wrap {
       display: none;
     }
 
     .mobile-clock-strip {
       position: fixed;
-      left: 10px;
-      right: 10px;
-      bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+      left: 12px;
+      right: 12px;
+      bottom: calc(84px + env(safe-area-inset-bottom, 0px));
       z-index: 42;
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      padding: 8px 12px;
-      border-radius: 16px;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 22px;
       background: rgba(11, 23, 59, 0.94);
-      backdrop-filter: blur(12px);
-      border: 1px solid rgba(164, 189, 255, 0.25);
+      backdrop-filter: blur(18px);
+      border: 1px solid rgba(173, 198, 255, 0.24);
       color: #fff;
-      box-shadow: 0 8px 20px rgba(6, 12, 34, 0.3);
+      box-shadow: 0 10px 28px rgba(5, 10, 30, 0.34);
+      animation: m3Expand 260ms var(--m3-easing-emphasized-decel);
     }
 
     .m-clock-top {
@@ -587,13 +655,25 @@
       gap: 8px;
     }
 
-    .icon-pill,
-    .chip-mini {
-      border: 1px solid rgba(255, 255, 255, 0.2);
+    .m-play-fab {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      border: 0;
+      background: #d8e5ff;
+      color: #0b173b;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .m-chip {
+      border: 1px solid rgba(196, 214, 255, 0.24);
       background: rgba(255, 255, 255, 0.12);
       color: #fff;
       border-radius: 999px;
-      padding: 4px 10px;
+      padding: 5px 10px;
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
@@ -601,10 +681,11 @@
 
     .train-pill {
       margin-left: auto;
-      font-size: 11px;
-      color: #9dc1ff;
+      font-size: 11.5px;
+      color: #a6c8ff;
     }
 
+    /* Genuine M3 Expressive Navigation Bar */
     .mobile-tabbar {
       position: fixed;
       left: 0;
@@ -613,10 +694,12 @@
       z-index: 45;
       display: grid;
       grid-template-columns: repeat(4, 1fr);
-      padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
-      background: linear-gradient(180deg, #0c1940 0%, #091230 100%);
-      border-top: 1px solid rgba(164, 189, 255, 0.22);
-      box-shadow: 0 -6px 24px rgba(5, 10, 28, 0.28);
+      padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+      background:
+        linear-gradient(135deg, rgba(116, 152, 232, 0.06) 25%, transparent 25%) 0 0 / 22px 22px,
+        linear-gradient(180deg, #0c1940 0%, #08122e 100%);
+      border-top: 1px solid rgba(173, 198, 255, 0.2);
+      box-shadow: 0 -8px 28px rgba(5, 10, 28, 0.3);
     }
 
     .m-tab {
@@ -624,22 +707,28 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 3px;
-      min-height: 48px;
+      gap: 4px;
+      min-height: 56px;
       border: 0;
       background: transparent;
-      color: rgba(214, 226, 255, 0.72);
+      color: rgba(210, 224, 255, 0.72);
       cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
     }
 
     .m-tab-pill {
-      width: 52px;
-      height: 28px;
+      width: 64px;
+      height: 32px;
       border-radius: 999px;
       display: grid;
       place-items: center;
-      font-size: 16px;
-      transition: background 220ms var(--m3-easing-standard);
+      transition:
+        background 240ms var(--m3-easing-standard),
+        transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    .m-tab:active .m-tab-pill {
+      transform: scale(0.92);
     }
 
     .m-tab.active {
@@ -647,12 +736,14 @@
     }
 
     .m-tab.active .m-tab-pill {
-      background: rgba(126, 168, 255, 0.28);
+      background: #d8e5ff;
+      color: #0b173b;
     }
 
     .m-tab-label {
-      font-size: 11px;
+      font-size: 11.5px;
       font-weight: 600;
+      letter-spacing: 0.2px;
     }
   }
 </style>
