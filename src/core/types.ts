@@ -110,6 +110,7 @@ export interface CompiledPattern {
   lineCode: string;
   direction: string;
   planName: string;
+  trainNo?: string;
   isShortTurn: boolean;
   isExpress: boolean;
   isLoop: boolean;
@@ -132,6 +133,7 @@ export interface StationDeparture {
   isLoop: boolean;
   terminusStationId: number;
   planName: string;
+  trainNo?: string;
   skipStationIds?: number[];
   stoppingTimes?: Record<number, number>;
 }
@@ -162,12 +164,21 @@ export interface RouteSegmentDetail {
   distanceMeters: number;
   isLongTransfer?: boolean;
   isVirtualTransfer?: boolean;
+  isEstimatedTransfer?: boolean;
   /** If planned with live timetable */
   tripIndex?: number;
   departSec?: number;
   arriveSec?: number;
   isShortTurn?: boolean;
   terminusStationId?: number;
+}
+
+export interface RouteLegStopStep {
+  stationId: number;
+  edgeId?: number;
+  /** Minutes for the interval leading into this station (0 for boarding station) */
+  intervalMin: number;
+  arrivalSec?: number;
 }
 
 export interface RouteLegSummary {
@@ -183,7 +194,16 @@ export interface RouteLegSummary {
   departSec?: number;
   arriveSec?: number;
   isShortTurn?: boolean;
+  isExpress?: boolean;
+  trainNo?: string;
   terminusStationId?: number;
+  stops: RouteLegStopStep[];
+}
+
+export interface FarePart {
+  label: string;
+  yuan: number;
+  separate?: boolean;
 }
 
 export interface RoutePlan {
@@ -191,9 +211,15 @@ export interface RoutePlan {
   tag: string;
   originId: number;
   destinationId: number;
+  /** Pure travel time (sum of BJMINI.ai ride segments + transfer walks), excluding waiting */
   totalDurationSec: number;
+  /** Explicit waiting time for live timetable trains (displayed transparently in UI) */
+  totalWaitSec: number;
   totalDistanceMeters: number;
   transferCount: number;
+  fareYuan: number;
+  fareParts: FarePart[];
+  isWalkOnly?: boolean;
   segments: RouteSegmentDetail[];
   legs: RouteLegSummary[];
   /** Edge IDs highlighted along this route */
@@ -206,4 +232,4 @@ export interface RoutePlan {
 
 export type FontScalePreset = 'standard' | 'medium' | 'large';
 export type SpeedOption = 1 | 5 | 10 | 20 | 60 | 120;
-export type MobileTab = 'map' | 'route' | 'timetable' | 'legend';
+export type MobileTab = 'map' | 'route' | 'lines' | 'timetable' | 'legend';

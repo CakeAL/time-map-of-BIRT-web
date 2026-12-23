@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import JSON5 from 'json5';
@@ -398,7 +400,7 @@ function main() {
   // Collect ordered station sequences per line & determine canonical station -> lines[] membership FIRST!
   const lineStationSeqs = new Map<
     string,
-    Array<{ name: string; distM: number; durSec: number }>
+    Array<{ name: string; distM: number; durSec: number; branchFrom?: string }>
   >();
 
   interface CanonicalStationSpec {
@@ -422,10 +424,11 @@ function main() {
         return { name: s.name, distM, durSec: estSec };
       });
     } else if (SUBURBAN_LINES[meta.code]) {
-      seq = SUBURBAN_LINES[meta.code].map((s) => ({
+      seq = SUBURBAN_LINES[meta.code].map((s: { name: string; distM: number; durMin: number; branchFrom?: string }) => ({
         name: s.name,
         distM: s.distM,
         durSec: s.durMin * 60,
+        branchFrom: s.branchFrom,
       }));
     }
     lineStationSeqs.set(meta.code, seq);
@@ -700,13 +703,89 @@ function main() {
     }
   }
 
-  // Directional transfers from metadata.json5
+  // Extract exact transfer & interval time badges directly from source/BJMINI.ai OCG 101 via pdftotext -bbox!
+  // This makes source/BJMINI.ai the single source of truth for ALL long-transfer, virtual-transfer,
+  // AND adjacent-station interval minutes (e.g. 大兴机场↔大兴新城 = 14', 太平桥↔复兴门 = 15', 平安里 = 10', 荣昌东街 = 10'!)
+  const aiOcg101Words: Array<{ x: number; y: number; text: string }> = [];
+  const aiTransferBadges: Array<{ x: number; y: number; minutes: number }> = [];
+  {
+    const rawPdf = fs.readFileSync('source/BJMINI.ai');
+    const latin = rawPdf.toString('latin1');
+    const om = latin.match(/\/D<<\/OFF\[[^\]]*\]\/ON\[[^\]]*\]/);
+    if (om && om.index !== undefined) {
+      const ALL_OCGS = [92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108];
+      const off = ALL_OCGS.filter((i) => i !== 101).map((i) => `${i} 0 R`).join(' ');
+      let repl = `/D<</OFF[${off}]/ON[101 0 R]`;
+      if (repl.length < om[0].length) repl += ' '.repeat(om[0].length - repl.length);
+      const tmpPdf = path.join(os.tmpdir(), `birt_ocg101_${process.pid}.pdf`);
+      fs.writeFileSync(
+        tmpPdf,
+        Buffer.concat([rawPdf.subarray(0, om.index), Buffer.from(repl, 'latin1'), rawPdf.subarray(om.index + om[0].length)]),
+      );
+      try {
+        const bboxXml = execFileSync('pdftotext', ['-bbox', tmpPdf, '-'], { encoding: 'utf8' });
+        for (const wm of bboxXml.matchAll(/<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]+)<\/word>/g)) {
+          const text = wm[5].trim();
+          const x = (Number(wm[1]) + Number(wm[3])) * 0.5;
+          const y = (Number(wm[2]) + Number(wm[4])) * 0.5;
+          aiOcg101Words.push({ x, y, text });
+          if (/^\d{1,2}$/.test(text)) {
+            const val = Number(text);
+            if (val >= 5 && val <= 20) {
+              aiTransferBadges.push({ x, y, minutes: val });
+            }
+          }
+        }
+      } finally {
+        if (fs.existsSync(tmpPdf)) fs.unlinkSync(tmpPdf);
+      }
+    }
+  }
+
+  // Match top-right dark scalloped transfer badges (dx in +5..+12, dy in -12..-5, dist ~11..14pt) to transfer stations!
+  const aiHubBadgeMin = new Map<number, number>();
+  for (const st of stations) {
+    if (st.lines.length < 2) continue;
+    let bestBadge: { minutes: number; d: number } | null = null;
+    for (const b of aiTransferBadges) {
+      const dx = b.x - st.x;
+      const dy = b.y - st.y;
+      const d = Math.hypot(dx, dy);
+      if (dx >= 4 && dx <= 14 && dy <= -4 && dy >= -14 && d <= 15 && (!bestBadge || d < bestBadge.d)) {
+        bestBadge = { minutes: b.minutes, d };
+      }
+    }
+    if (bestBadge) aiHubBadgeMin.set(st.id, bestBadge.minutes);
+  }
+
+  // Directional transfers from metadata.json5 + exact BJMINI.ai OCG 101 long-transfer badge alignment
   const bstNameToCode = new Map<string, string>();
   for (const meta of LINE_META) {
     if (meta.bstFile && bstLines.has(meta.code)) {
       bstNameToCode.set(bstLines.get(meta.code)!.name, meta.code);
     }
     bstNameToCode.set(meta.name, meta.code);
+  }
+  // Register common official short aliases used in metadata.json5
+  const aliasPairs: Array<[string, string]> = [
+    ['1号线', 'M1'],
+    ['八通线', 'M1'],
+    ['1号线八通线', 'M1'],
+    ['4号线', 'M4'],
+    ['大兴线', 'M4'],
+    ['4号线大兴线', 'M4'],
+    ['S1线', 'M26'],
+    ['昌平线', 'M27'],
+    ['房山线', 'M25'],
+    ['燕房线', 'M25Y'],
+    ['亦庄线', 'M24'],
+    ['西郊线', 'M29'],
+    ['亦庄T1线', 'T1'],
+    ['首都机场线', 'M34'],
+    ['大兴机场线', 'M35'],
+  ];
+  for (const [alias, code] of aliasPairs) {
+    if (!bstNameToCode.has(alias)) bstNameToCode.set(alias, code);
   }
 
   interface OutputTransfer {
@@ -732,13 +811,33 @@ function main() {
         const t = bstNameToCode.get(r.to);
         if (!f || !t || f === t) continue;
         const pk = `${f}->${t}`;
-        if (!byPair.has(pk) || !r.apply_time) byPair.set(pk, r);
+        // Prefer lowest/unrestricted directional rule or average when multiple directions exist
+        const prev = byPair.get(pk);
+        if (!prev || (!r.apply_time && prev.apply_time)) byPair.set(pk, r);
       }
+      // Mirror reverse direction when metadata.json5 only records one direction (e.g. 西二旗 13->昌平)
+      for (const [pk, r] of [...byPair.entries()]) {
+        const [f, t] = pk.split('->');
+        const revKey = `${t}->${f}`;
+        if (!byPair.has(revKey)) byPair.set(revKey, r);
+      }
+      // Non-integrated lines (西郊线 M29, 亦庄T1线 T1, 首都机场线 M34, 大兴机场线 M35, 市郊铁路 SR_*)
+      // ALWAYS require exiting fare gates (出站换乘), never 站内换乘!
+      const NON_INTEGRATED_XFER = new Set(['M29', 'T1', 'M34', 'M35']);
+      const aiBadgeMin = aiHubBadgeMin.get(st.id);
       for (const [pk, r] of byPair) {
         const [fromLine, toLine] = pk.split('->');
-        const walkSec = Math.round(r.minutes * 60);
+        const isOutOfStation =
+          NON_INTEGRATED_XFER.has(fromLine) ||
+          NON_INTEGRATED_XFER.has(toLine) ||
+          fromLine.startsWith('SR_') ||
+          toLine.startsWith('SR_');
         const distM = r.distance ?? Math.round(r.minutes * 45);
-        const isLong = r.minutes >= 4 || distM >= 180;
+        const isLongPair = isOutOfStation || r.minutes >= 4 || distM >= 180;
+        // Align long/out-of-station transfers to the EXACT BJMINI.ai OCG 101 scalloped badge minutes (e.g. 平安里 10', 荣昌东街 10', 草桥 10', 大屯路东 10')!
+        const finalMin = isLongPair && aiBadgeMin !== undefined ? aiBadgeMin : r.minutes;
+        const walkSec = Math.round(finalMin * 60);
+        const isLong = isLongPair || finalMin >= 5;
         if (isLong) longTransferStationIds.add(st.id);
         transfers.push({
           stationId: st.id,
@@ -747,7 +846,7 @@ function main() {
           walkSec,
           distanceM: distM,
           isLong,
-          isVirtual: false,
+          isVirtual: isOutOfStation,
         });
       }
     }
@@ -755,11 +854,11 @@ function main() {
 
   for (const st of stations) {
     if (st.symbolType === 'suburban_station') continue;
-    if (longTransferStationIds.has(st.id)) st.symbolType = 'metro_long_transfer';
+    if (longTransferStationIds.has(st.id) || aiHubBadgeMin.has(st.id)) st.symbolType = 'metro_long_transfer';
     else if (st.lines.length >= 2 && st.symbolType === 'metro_normal') st.symbolType = 'metro_transfer';
   }
 
-  // Virtual transfer links from MC8 (e.g. 木樨地 1↔16, 大钟寺 12↔13, 复兴门/太平桥, etc.)
+  // Virtual transfer links from MC8 (e.g. 木樨地 1↔16 = 10', 大钟寺 12↔13 = 10', 复兴门↔太平桥 = 15', 牛街↔广安门内 = 10')
   interface VirtualTransferLink {
     fromStationId: number;
     toStationId: number;
@@ -787,11 +886,25 @@ function main() {
     const a = nearest(pStart);
     const b = nearest(pEnd);
     if (a.st.id !== b.st.id && a.dist < 30 && b.dist < 30) {
+      // Read the EXACT virtual-transfer duration badge sitting right at the midpoint of the dotted link in OCG 101!
+      const midX = (a.st.x + b.st.x) * 0.5;
+      const midY = (a.st.y + b.st.y) * 0.5;
+      let vMin = 10;
+      let bestBd = 14;
+      for (const badge of aiTransferBadges) {
+        const d = Math.hypot(badge.x - midX, badge.y - midY);
+        if (d < bestBd) {
+          bestBd = d;
+          vMin = badge.minutes;
+        }
+      }
+      const walkSec = vMin * 60;
+      const walkDistM = Math.round(vMin * 45);
       virtualLinks.push({
         fromStationId: a.st.id,
         toStationId: b.st.id,
         points: [a.st.x, a.st.y, b.st.x, b.st.y],
-        walkSec: 600,
+        walkSec,
       });
       for (const fl of a.st.lines) {
         for (const tl of b.st.lines) {
@@ -800,8 +913,8 @@ function main() {
             toStationId: b.st.id,
             fromLine: fl,
             toLine: tl,
-            walkSec: 600,
-            distanceM: 360,
+            walkSec,
+            distanceM: walkDistM,
             isLong: true,
             isVirtual: true,
           });
@@ -810,8 +923,8 @@ function main() {
             toStationId: a.st.id,
             fromLine: tl,
             toLine: fl,
-            walkSec: 600,
-            distanceM: 360,
+            walkSec,
+            distanceM: walkDistM,
             isLong: true,
             isVirtual: true,
           });
@@ -845,7 +958,8 @@ function main() {
 
     const pairs: Array<[number, number, number, number]> = [];
     for (let i = 1; i < seq.length; i++) {
-      const a = stationByKey.get(isSub ? `SR:${seq[i - 1].name}` : seq[i - 1].name)!;
+      const prevName = seq[i].branchFrom ?? seq[i - 1].name;
+      const a = stationByKey.get(isSub ? `SR:${prevName}` : prevName)!;
       const b = stationByKey.get(isSub ? `SR:${seq[i].name}` : seq[i].name)!;
       pairs.push([a.id, b.id, seq[i].distM, seq[i].durSec]);
     }
@@ -874,11 +988,13 @@ function main() {
             const score = projA.dist + projB.dist + Math.abs(sLen - chordDist) * 0.1;
             if (score < bestScore) {
               bestScore = score;
-              chosenPts = [
-                { x: stA.x, y: stA.y },
-                ...simplifyPolyline(sliced, 0.14).slice(1, -1),
-                { x: stB.x, y: stB.y },
-              ];
+              // Keep exact BJMINI.ai track centerline endpoints inside transfer rings (prevents trains
+              // veering diagonally toward transfer ring center on parallel tracks like Line 19 / Daxing at 草桥!)
+              // and preserve fine curve resolution (0.035) for buttery-smooth bends.
+              const simp = simplifyPolyline(sliced, 0.035);
+              const startPt = projA.dist <= 11 ? simp[0] : { x: stA.x, y: stA.y };
+              const endPt = projB.dist <= 11 ? simp[simp.length - 1] : { x: stB.x, y: stB.y };
+              chosenPts = [startPt, ...simp.slice(1, -1), endPt];
             }
           }
         }
@@ -913,6 +1029,74 @@ function main() {
         style: meta.style,
       });
     }
+  }
+
+  // Align ALL edge displayMin & nominalDurationSec to source/BJMINI.ai OCG 101 quatrefoil & 6-lobe numbers!
+  // Ensures 100% parity between BJMINI.ai map labels, route highlights, and route totals (e.g. 大兴机场↔大兴新城 = 14').
+  {
+    const xferPts = stations.filter((s) => s.lines.length >= 2).map((s) => ({ x: s.x, y: s.y }));
+    const edgeDistToPt = (e: OutputEdge, wx: number, wy: number): number => {
+      const wp = e.waypoints;
+      if (Math.hypot(wx - wp[0], wy - wp[1]) < 6.5 || Math.hypot(wx - wp[wp.length - 2], wy - wp[wp.length - 1]) < 6.5) {
+        return Infinity;
+      }
+      let best = Infinity;
+      for (let i = 0; i + 3 < wp.length; i += 2) {
+        const ax = wp[i], ay = wp[i + 1], bx = wp[i + 2], by = wp[i + 3];
+        const dx = bx - ax, dy = by - ay;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((wx - ax) * dx + (wy - ay) * dy) / l2)) : 0;
+        const d = Math.hypot(wx - (ax + t * dx), wy - (ay + t * dy));
+        if (d < best) best = d;
+      }
+      return best;
+    };
+
+    const bestMatchByEdge = new Map<number, { d: number; val: number }>();
+    for (const w of aiOcg101Words) {
+      if (!/^\d{1,2}$/.test(w.text)) continue;
+      const val = Number(w.text);
+      if (val <= 0) continue;
+      // Skip long-transfer badges tucked at top-right of transfer hubs
+      if (xferPts.some((s) => w.x - s.x >= 3 && w.x - s.x <= 16 && w.y - s.y >= -16 && w.y - s.y <= -3)) continue;
+      // Skip shortcut pills (numeric word horizontally adjacent to Chinese station name)
+      const isShortcutPill = aiOcg101Words.some(
+        (o) => Math.abs(o.y - w.y) < 4.5 && Math.abs(o.x - w.x) > 4 && Math.abs(o.x - w.x) < 36 && !/^\d{1,2}$/.test(o.text),
+      );
+      if (isShortcutPill) continue;
+
+      let bestEdge: OutputEdge | null = null;
+      let bestDist = Infinity;
+      for (const e of edges) {
+        const d = edgeDistToPt(e, w.x, w.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestEdge = e;
+        }
+      }
+      if (!bestEdge) continue;
+      const isSubOrAir = bestEdge.lineCode.startsWith('SR_') || bestEdge.lineCode === 'M34' || bestEdge.lineCode === 'M35';
+      // Skip SR_S2 南口-八达岭 where .ai 55' was for closed 黄土店-八达岭 (12306 南口-八达岭 is 40')
+      if (bestEdge.lineCode === 'SR_S2' && val === 55) continue;
+      const maxD = isSubOrAir ? 22.0 : 1.25;
+      const minD = bestEdge.lineCode.startsWith('SR_') ? 8.0 : 0.0;
+      const tol = isSubOrAir ? Math.max(4, Math.round(bestEdge.displayMin * 0.4)) : 1;
+      if (bestDist >= minD && bestDist <= maxD && Math.abs(val - bestEdge.displayMin) <= tol) {
+        const prev = bestMatchByEdge.get(bestEdge.id);
+        if (!prev || bestDist < prev.d) bestMatchByEdge.set(bestEdge.id, { d: bestDist, val });
+      }
+    }
+
+    let alignedEdges = 0;
+    for (const e of edges) {
+      const hit = bestMatchByEdge.get(e.id);
+      if (hit && hit.val !== e.displayMin) {
+        e.displayMin = hit.val;
+        e.nominalDurationSec = hit.val * 60;
+        alignedEdges++;
+      }
+    }
+    console.log(`[network] Aligned ${alignedEdges} edge durations directly to BJMINI.ai OCG 101 badges`);
   }
 
   // Automated Zig-Zag Audit across ALL 32 lines!

@@ -195,6 +195,7 @@ export function decodeTimetableBinary(
         isLoop: hitsLoopCutoff ? false : pat.isLoop,
         terminusStationId: hitsLoopCutoff ? pat.loopNextTerminusId! : pat.terminusStationId,
         planName: pat.planName,
+        trainNo: pat.trainNo,
         skipStationIds: pat.skipStationIds,
         stoppingTimes: pat.stoppingTimes,
       });
@@ -224,7 +225,7 @@ export function decodeTimetableBinary(
 
 export async function loadTimetableDataset(
   calendar: CalendarType,
-  versionKey = 'v2.2.2612.2',
+  versionKey = 'v2.3.2612.3',
 ): Promise<TimetableDataset> {
   const cacheKey = `tt_${calendar}_${versionKey}`;
   let buf = await readCachedBuffer(cacheKey);
