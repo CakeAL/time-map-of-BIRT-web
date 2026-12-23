@@ -433,8 +433,12 @@ function main() {
     }
     lineStationSeqs.set(meta.code, seq);
 
+    const subKey = (code: string, name: string) =>
+      code === 'SR_S6' && (name === '雁栖湖站' || name === '怀柔北站') ? `SR_S6:${name}` : `SR:${name}`;
     for (const item of seq) {
-      const key = isSub ? `SR:${item.name}` : item.name;
+      // Split parallel-track shared suburban hubs (SR_S5 red upper vs SR_S6 green lower at 雁栖湖站 / 怀柔北站)
+      // while preserving canonical SR:<name> keys for all other suburban stations & station-overrides.json!
+      const key = isSub ? subKey(meta.code, item.name) : item.name;
       let sp = specMap.get(key);
       if (!sp) {
         sp = { key, name: item.name, isSuburban: isSub, lines: [] };
@@ -549,12 +553,17 @@ function main() {
           trackPenalty = avgTrackD * 3.2;
         } else {
           const td = distToLineTrack(mk, spec.lines[0]);
-          trackPenalty = Math.min(td, 40) * 1.5;
+          trackPenalty = Math.min(td, 60) * 3.0;
         }
 
         // 3. Symbol Type + Exact Line Stroke Color matching!
         let typePenalty = 0;
-        if (isTransferSpec) {
+        if (spec.isSuburban && primaryMeta) {
+          const cDist = colorDist(mk.color, primaryMeta.aiColor);
+          if (cDist < 30) typePenalty = -40;
+          else if (cDist < 70) typePenalty = 10;
+          else typePenalty = 95;
+        } else if (isTransferSpec) {
           // Multi-line transfer station strongly prefers metro_transfer (r=7.5 black ring + twin blue arrows)
           if (mk.kind === 'metro_transfer') typePenalty = -35;
           else typePenalty = 45;
@@ -743,19 +752,19 @@ function main() {
   }
 
   // Match top-right dark scalloped transfer badges (dx in +5..+12, dy in -12..-5, dist ~11..14pt) to transfer stations!
-  const aiHubBadgeMin = new Map<number, number>();
+  const aiHubBadge = new Map<number, { minutes: number; x: number; y: number }>();
   for (const st of stations) {
     if (st.lines.length < 2) continue;
-    let bestBadge: { minutes: number; d: number } | null = null;
+    let bestBadge: { minutes: number; x: number; y: number; d: number } | null = null;
     for (const b of aiTransferBadges) {
       const dx = b.x - st.x;
       const dy = b.y - st.y;
       const d = Math.hypot(dx, dy);
       if (dx >= 4 && dx <= 14 && dy <= -4 && dy >= -14 && d <= 15 && (!bestBadge || d < bestBadge.d)) {
-        bestBadge = { minutes: b.minutes, d };
+        bestBadge = { minutes: b.minutes, x: b.x, y: b.y, d };
       }
     }
-    if (bestBadge) aiHubBadgeMin.set(st.id, bestBadge.minutes);
+    if (bestBadge) aiHubBadge.set(st.id, { minutes: bestBadge.minutes, x: bestBadge.x, y: bestBadge.y });
   }
 
   // Directional transfers from metadata.json5 + exact BJMINI.ai OCG 101 long-transfer badge alignment
@@ -797,6 +806,8 @@ function main() {
     distanceM: number;
     isLong: boolean;
     isVirtual: boolean;
+    badgeX?: number;
+    badgeY?: number;
   }
   const transfers: OutputTransfer[] = [];
   const longTransferStationIds = new Set<number>();
@@ -824,7 +835,7 @@ function main() {
       // Non-integrated lines (西郊线 M29, 亦庄T1线 T1, 首都机场线 M34, 大兴机场线 M35, 市郊铁路 SR_*)
       // ALWAYS require exiting fare gates (出站换乘), never 站内换乘!
       const NON_INTEGRATED_XFER = new Set(['M29', 'T1', 'M34', 'M35']);
-      const aiBadgeMin = aiHubBadgeMin.get(st.id);
+      const hubBadge = aiHubBadge.get(st.id);
       for (const [pk, r] of byPair) {
         const [fromLine, toLine] = pk.split('->');
         const isOutOfStation =
@@ -835,7 +846,7 @@ function main() {
         const distM = r.distance ?? Math.round(r.minutes * 45);
         const isLongPair = isOutOfStation || r.minutes >= 4 || distM >= 180;
         // Align long/out-of-station transfers to the EXACT BJMINI.ai OCG 101 scalloped badge minutes (e.g. 平安里 10', 荣昌东街 10', 草桥 10', 大屯路东 10')!
-        const finalMin = isLongPair && aiBadgeMin !== undefined ? aiBadgeMin : r.minutes;
+        const finalMin = isLongPair && hubBadge !== undefined ? hubBadge.minutes : r.minutes;
         const walkSec = Math.round(finalMin * 60);
         const isLong = isLongPair || finalMin >= 5;
         if (isLong) longTransferStationIds.add(st.id);
@@ -847,6 +858,9 @@ function main() {
           distanceM: distM,
           isLong,
           isVirtual: isOutOfStation,
+          ...(isLong && hubBadge
+            ? { badgeX: +hubBadge.x.toFixed(1), badgeY: +hubBadge.y.toFixed(1) }
+            : {}),
         });
       }
     }
@@ -854,7 +868,7 @@ function main() {
 
   for (const st of stations) {
     if (st.symbolType === 'suburban_station') continue;
-    if (longTransferStationIds.has(st.id) || aiHubBadgeMin.has(st.id)) st.symbolType = 'metro_long_transfer';
+    if (longTransferStationIds.has(st.id) || aiHubBadge.has(st.id)) st.symbolType = 'metro_long_transfer';
     else if (st.lines.length >= 2 && st.symbolType === 'metro_normal') st.symbolType = 'metro_transfer';
   }
 
@@ -890,12 +904,16 @@ function main() {
       const midX = (a.st.x + b.st.x) * 0.5;
       const midY = (a.st.y + b.st.y) * 0.5;
       let vMin = 10;
+      let vBadgeX = midX;
+      let vBadgeY = midY;
       let bestBd = 14;
       for (const badge of aiTransferBadges) {
         const d = Math.hypot(badge.x - midX, badge.y - midY);
         if (d < bestBd) {
           bestBd = d;
           vMin = badge.minutes;
+          vBadgeX = badge.x;
+          vBadgeY = badge.y;
         }
       }
       const walkSec = vMin * 60;
@@ -917,6 +935,8 @@ function main() {
             distanceM: walkDistM,
             isLong: true,
             isVirtual: true,
+            badgeX: +vBadgeX.toFixed(1),
+            badgeY: +vBadgeY.toFixed(1),
           });
           transfers.push({
             stationId: b.st.id,
@@ -927,7 +947,53 @@ function main() {
             distanceM: walkDistM,
             isLong: true,
             isVirtual: true,
+            badgeX: +vBadgeX.toFixed(1),
+            badgeY: +vBadgeY.toFixed(1),
           });
+        }
+      }
+    }
+  }
+
+  // Connect same-name suburban stations on parallel tracks (e.g. 雁栖湖站 & 怀柔北站 between SR_S5 and SR_S6)
+  {
+    const subByName = new Map<string, OutputStation[]>();
+    for (const st of stations) {
+      if (st.symbolType !== 'suburban_station') continue;
+      const arr = subByName.get(st.name) ?? [];
+      arr.push(st);
+      subByName.set(st.name, arr);
+    }
+    for (const group of subByName.values()) {
+      if (group.length < 2) continue;
+      for (let i = 0; i < group.length; i++) {
+        for (let j = i + 1; j < group.length; j++) {
+          const a = group[i];
+          const b = group[j];
+          for (const fl of a.lines) {
+            for (const tl of b.lines) {
+              transfers.push({
+                stationId: a.id,
+                toStationId: b.id,
+                fromLine: fl,
+                toLine: tl,
+                walkSec: 180,
+                distanceM: 120,
+                isLong: false,
+                isVirtual: false,
+              });
+              transfers.push({
+                stationId: b.id,
+                toStationId: a.id,
+                fromLine: tl,
+                toLine: fl,
+                walkSec: 180,
+                distanceM: 120,
+                isLong: false,
+                isVirtual: false,
+              });
+            }
+          }
         }
       }
     }
@@ -945,6 +1011,8 @@ function main() {
     nominalDurationSec: number;
     displayMin: number;
     style: LineStyleMeta['style'];
+    badgeX?: number;
+    badgeY?: number;
   }
   const edges: OutputEdge[] = [];
   let slicedCount = 0;
@@ -957,10 +1025,12 @@ function main() {
     const chains = chainsByLine.get(meta.code) ?? [];
 
     const pairs: Array<[number, number, number, number]> = [];
+    const subKey = (code: string, name: string) =>
+      code === 'SR_S6' && (name === '雁栖湖站' || name === '怀柔北站') ? `SR_S6:${name}` : `SR:${name}`;
     for (let i = 1; i < seq.length; i++) {
       const prevName = seq[i].branchFrom ?? seq[i - 1].name;
-      const a = stationByKey.get(isSub ? `SR:${prevName}` : prevName)!;
-      const b = stationByKey.get(isSub ? `SR:${seq[i].name}` : seq[i].name)!;
+      const a = stationByKey.get(isSub ? subKey(meta.code, prevName) : prevName)!;
+      const b = stationByKey.get(isSub ? subKey(meta.code, seq[i].name) : seq[i].name)!;
       pairs.push([a.id, b.id, seq[i].distM, seq[i].durSec]);
     }
     if (meta.isLoop && seq.length > 2) {
@@ -982,19 +1052,33 @@ function main() {
         const projA = projectPointToPolyline(stA, chain);
         const projB = projectPointToPolyline(stB, chain);
         if (projA.dist < 22 && projB.dist < 22) {
-          const sliced = slicePolyline(chain, projA.s, projB.s);
-          const sLen = polylineLength(sliced);
-          if (sliced.length >= 2 && sLen <= Math.max(chordDist * 2.2, chordDist + 65)) {
-            const score = projA.dist + projB.dist + Math.abs(sLen - chordDist) * 0.1;
-            if (score < bestScore) {
-              bestScore = score;
-              // Keep exact BJMINI.ai track centerline endpoints inside transfer rings (prevents trains
-              // veering diagonally toward transfer ring center on parallel tracks like Line 19 / Daxing at 草桥!)
-              // and preserve fine curve resolution (0.035) for buttery-smooth bends.
-              const simp = simplifyPolyline(sliced, 0.035);
-              const startPt = projA.dist <= 11 ? simp[0] : { x: stA.x, y: stA.y };
-              const endPt = projB.dist <= 11 ? simp[simp.length - 1] : { x: stB.x, y: stB.y };
-              chosenPts = [startPt, ...simp.slice(1, -1), endPt];
+          const isClosedLoop =
+            chain.length >= 4 &&
+            Math.hypot(chain[0].x - chain[chain.length - 1].x, chain[0].y - chain[chain.length - 1].y) < 12;
+
+          // Evaluate direct slice AND (for closed rings like M2 / M10 / M34) wrap-around slice across seam!
+          const candidates: PdfPoint[][] = [slicePolyline(chain, projA.s, projB.s)];
+          if (isClosedLoop) {
+            const totalS = polylineLength(chain);
+            const wrap1 = [...slicePolyline(chain, projA.s, totalS), ...slicePolyline(chain, 0, projB.s).slice(1)];
+            const wrap2 = [...slicePolyline(chain, projA.s, 0), ...slicePolyline(chain, totalS, projB.s).slice(1)];
+            candidates.push(wrap1, wrap2);
+          }
+
+          for (const sliced of candidates) {
+            const sLen = polylineLength(sliced);
+            if (sliced.length >= 2 && sLen <= Math.max(chordDist * 2.2, chordDist + 65)) {
+              const score = projA.dist + projB.dist + Math.abs(sLen - chordDist) * 0.1;
+              if (score < bestScore) {
+                bestScore = score;
+                // Keep exact BJMINI.ai track centerline endpoints inside transfer rings (prevents trains
+                // veering diagonally toward transfer ring center on parallel tracks like Line 19 / Daxing at 草桥!)
+                // and preserve fine curve resolution (0.035) for buttery-smooth bends.
+                const simp = simplifyPolyline(sliced, 0.035);
+                const startPt = projA.dist <= 11 ? simp[0] : { x: stA.x, y: stA.y };
+                const endPt = projB.dist <= 11 ? simp[simp.length - 1] : { x: stB.x, y: stB.y };
+                chosenPts = [startPt, ...simp.slice(1, -1), endPt];
+              }
             }
           }
         }
@@ -1052,7 +1136,7 @@ function main() {
       return best;
     };
 
-    const bestMatchByEdge = new Map<number, { d: number; val: number }>();
+    const bestMatchByEdge = new Map<number, { d: number; val: number; x: number; y: number }>();
     for (const w of aiOcg101Words) {
       if (!/^\d{1,2}$/.test(w.text)) continue;
       const val = Number(w.text);
@@ -1078,25 +1162,35 @@ function main() {
       const isSubOrAir = bestEdge.lineCode.startsWith('SR_') || bestEdge.lineCode === 'M34' || bestEdge.lineCode === 'M35';
       // Skip SR_S2 南口-八达岭 where .ai 55' was for closed 黄土店-八达岭 (12306 南口-八达岭 is 40')
       if (bestEdge.lineCode === 'SR_S2' && val === 55) continue;
-      const maxD = isSubOrAir ? 22.0 : 1.25;
-      const minD = bestEdge.lineCode.startsWith('SR_') ? 8.0 : 0.0;
+      const maxD = isSubOrAir ? 22.0 : 5.0;
+      const minD = bestEdge.lineCode.startsWith('SR_') ? 6.0 : 0.0;
       const tol = isSubOrAir ? Math.max(4, Math.round(bestEdge.displayMin * 0.4)) : 1;
       if (bestDist >= minD && bestDist <= maxD && Math.abs(val - bestEdge.displayMin) <= tol) {
         const prev = bestMatchByEdge.get(bestEdge.id);
-        if (!prev || bestDist < prev.d) bestMatchByEdge.set(bestEdge.id, { d: bestDist, val });
+        if (!prev || bestDist < prev.d) {
+          bestMatchByEdge.set(bestEdge.id, { d: bestDist, val, x: w.x, y: w.y });
+        }
       }
     }
 
     let alignedEdges = 0;
+    let anchoredBadges = 0;
     for (const e of edges) {
       const hit = bestMatchByEdge.get(e.id);
-      if (hit && hit.val !== e.displayMin) {
-        e.displayMin = hit.val;
-        e.nominalDurationSec = hit.val * 60;
-        alignedEdges++;
+      if (hit) {
+        e.badgeX = +hit.x.toFixed(1);
+        e.badgeY = +hit.y.toFixed(1);
+        anchoredBadges++;
+        if (hit.val !== e.displayMin) {
+          e.displayMin = hit.val;
+          e.nominalDurationSec = hit.val * 60;
+          alignedEdges++;
+        }
       }
     }
-    console.log(`[network] Aligned ${alignedEdges} edge durations directly to BJMINI.ai OCG 101 badges`);
+    console.log(
+      `[network] Aligned ${alignedEdges} edge durations & anchored ${anchoredBadges}/${edges.length} OCG 101 badge coords`,
+    );
   }
 
   // Automated Zig-Zag Audit across ALL 32 lines!

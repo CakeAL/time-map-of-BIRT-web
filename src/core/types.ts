@@ -55,6 +55,9 @@ export interface TrackEdge {
   nominalDurationSec: number;
   displayMin: number;
   style: LineStyleKind;
+  /** Exact OCG 101 interval time shield center in BJMINI.ai world coordinates */
+  badgeX?: number;
+  badgeY?: number;
 }
 
 export interface TransferRule {
@@ -66,6 +69,9 @@ export interface TransferRule {
   distanceM: number;
   isLong: boolean;
   isVirtual: boolean;
+  /** Exact OCG 101 scalloped transfer seal center in BJMINI.ai world coordinates */
+  badgeX?: number;
+  badgeY?: number;
 }
 
 export interface VirtualLink {
@@ -114,9 +120,19 @@ export interface CompiledPattern {
   isShortTurn: boolean;
   isExpress: boolean;
   isLoop: boolean;
+  /** True for cross-line through-running trains (e.g. 房-9跨线车) */
+  isThrough?: boolean;
+  /** Continuing line code after throughSplitIdx (e.g. 'M9' or 'M25') */
+  throughLineCode?: string;
+  /** Continuing direction label on throughLineCode */
+  throughDirection?: string;
+  /** Stop index where the train crosses from lineCode onto throughLineCode (e.g. 郭公庄) */
+  throughSplitIdx?: number;
   stationIds: number[];
   terminusStationId: number;
   skipStationIds?: number[];
+  /** Runtime O(1) lookup set populated once in decodeTimetableBinary (zero hot-loop scans) */
+  skipSet?: Set<number>;
   stoppingTimes?: Record<number, number>;
   loopCutoffStopIdx?: number;
   loopNextTerminusId?: number;
@@ -131,6 +147,7 @@ export interface StationDeparture {
   isShortTurn: boolean;
   isExpress: boolean;
   isLoop: boolean;
+  isThrough?: boolean;
   terminusStationId: number;
   planName: string;
   trainNo?: string;

@@ -123,6 +123,10 @@ export interface CompiledPattern {
   isShortTurn: boolean;
   isExpress: boolean;
   isLoop: boolean;
+  isThrough?: boolean;
+  throughLineCode?: string;
+  throughDirection?: string;
+  throughSplitIdx?: number;
   stationIds: number[];
   terminusStationId: number;
   skipStationIds?: number[];
@@ -891,75 +895,77 @@ function buildCalendarTimetable(
     direction: string;
     trainNo: string;
     weekendOnly?: boolean;
-    /** Ordered full track path stops [stationName, 'HH:MM' | null (skipped)] */
-    stops: Array<[string, string | null]>;
+    /** Ordered full track path stops [stationName, departure 'HH:MM' | null (skipped), explicit dwellMin?] */
+    stops: Array<[string, string | null, number?]>;
   }
 
   const exactSuburbanTrains: ExactSuburbanTrain[] = [
-    // === 城市副中心线 SR_S1 (东行：良乡 → 乔庄东) ===
+    // === 城市副中心线 SR_S1 (东行：良乡 → 乔庄东，含 12306 大站停靠时长) ===
     {
       lineCode: 'SR_S1', direction: '东行 · 开往 乔庄东站', trainNo: 'S101',
-      stops: [['良乡站', '06:26'], ['房山东站', '06:32'], ['后吕村站', null], ['衙门口东', null], ['北京西站', '06:57'], ['北京站', '07:12'], ['北京东站', null], ['中仓站', '07:32'], ['乔庄东站', '07:41']],
+      stops: [['良乡站', '06:26'], ['房山东站', '06:32', 1], ['后吕村站', null], ['衙门口东', null], ['北京西站', '06:57', 4], ['北京站', '07:12', 2], ['北京东站', null], ['中仓站', '07:32', 2], ['乔庄东站', '07:41']],
     },
     {
       lineCode: 'SR_S1', direction: '东行 · 开往 乔庄东站', trainNo: 'S103',
-      stops: [['良乡站', '06:44'], ['房山东站', '06:50'], ['后吕村站', null], ['衙门口东', null], ['北京西站', '07:16'], ['北京站', '07:32'], ['北京东站', null], ['中仓站', null], ['乔庄东站', '07:51']],
+      stops: [['良乡站', '06:44'], ['房山东站', '06:50', 1], ['后吕村站', null], ['衙门口东', null], ['北京西站', '07:16', 5], ['北京站', '07:32', 2], ['北京东站', null], ['中仓站', null], ['乔庄东站', '07:51']],
     },
     {
       lineCode: 'SR_S1', direction: '东行 · 开往 乔庄东站', trainNo: 'S105',
-      stops: [['良乡站', '07:04'], ['房山东站', '07:10'], ['后吕村站', '07:20'], ['衙门口东', '07:31'], ['北京西站', '07:48'], ['北京站', '08:06'], ['北京东站', null], ['中仓站', null], ['乔庄东站', '08:30']],
+      stops: [['良乡站', '07:04'], ['房山东站', '07:10', 1], ['后吕村站', '07:20', 2], ['衙门口东', '07:31', 2], ['北京西站', '07:48', 7], ['北京站', '08:06', 4], ['北京东站', null], ['中仓站', null], ['乔庄东站', '08:30']],
     },
     {
       lineCode: 'SR_S1', direction: '东行 · 开往 乔庄东站', trainNo: 'S107',
-      stops: [['良乡站', '12:40'], ['房山东站', '12:46'], ['后吕村站', '12:56'], ['衙门口东', '13:07'], ['北京西站', '13:20'], ['北京站', '13:39'], ['北京东站', null], ['中仓站', '13:59'], ['乔庄东站', '14:08']],
+      stops: [['良乡站', '12:40'], ['房山东站', '12:46', 1], ['后吕村站', '12:56', 2], ['衙门口东', '13:07', 2], ['北京西站', '13:20', 3], ['北京站', '13:39', 5], ['北京东站', null], ['中仓站', '13:59', 2], ['乔庄东站', '14:08']],
     },
     {
       lineCode: 'SR_S1', direction: '东行 · 开往 乔庄东站', trainNo: 'S109',
-      stops: [['良乡站', '17:28'], ['房山东站', '17:34'], ['后吕村站', '17:44'], ['衙门口东', '18:04'], ['北京西站', '18:17'], ['北京站', '18:35'], ['北京东站', null], ['中仓站', '19:02'], ['乔庄东站', '19:10']],
+      stops: [['良乡站', '17:28'], ['房山东站', '17:34', 1], ['后吕村站', '17:44', 2], ['衙门口东', '18:04', 11], ['北京西站', '18:17', 3], ['北京站', '18:35', 4], ['北京东站', null], ['中仓站', '19:02', 5], ['乔庄东站', '19:10']],
     },
     {
       lineCode: 'SR_S1', direction: '东行 · 开往 乔庄东站', trainNo: 'S111',
-      stops: [['良乡站', '19:07'], ['房山东站', '19:13'], ['后吕村站', '19:23'], ['衙门口东', '19:34'], ['北京西站', '20:00'], ['北京站', '20:16'], ['北京东站', '20:27'], ['中仓站', '20:42'], ['乔庄东站', '20:51']],
+      // S111 在北京西站 19:44 到 / 20:00 发（停靠 16 分钟！）
+      stops: [['良乡站', '19:07'], ['房山东站', '19:13', 1], ['后吕村站', '19:23', 2], ['衙门口东', '19:34', 2], ['北京西站', '20:00', 16], ['北京站', '20:16', 2], ['北京东站', '20:27', 2], ['中仓站', '20:42', 2], ['乔庄东站', '20:51']],
     },
     // === 城市副中心线 SR_S1 (西行：乔庄东 → 良乡) ===
     {
       lineCode: 'SR_S1', direction: '西行 · 开往 良乡站', trainNo: 'S102',
-      stops: [['乔庄东站', '05:58'], ['中仓站', '06:09'], ['北京东站', null], ['北京站', '06:31'], ['北京西站', '06:47'], ['衙门口东', null], ['后吕村站', null], ['房山东站', null], ['良乡站', '07:17']],
+      stops: [['乔庄东站', '05:58'], ['中仓站', '06:09', 2], ['北京东站', null], ['北京站', '06:31', 2], ['北京西站', '06:47', 3], ['衙门口东', null], ['后吕村站', null], ['房山东站', null], ['良乡站', '07:17']],
     },
     {
       lineCode: 'SR_S1', direction: '西行 · 开往 良乡站', trainNo: 'S104',
-      stops: [['乔庄东站', '07:08'], ['中仓站', '07:19'], ['北京东站', '07:33'], ['北京站', '07:45'], ['北京西站', '08:01'], ['衙门口东', null], ['后吕村站', null], ['房山东站', null], ['良乡站', '08:31']],
+      stops: [['乔庄东站', '07:08'], ['中仓站', '07:19', 2], ['北京东站', '07:33', 2], ['北京站', '07:45', 2], ['北京西站', '08:01', 3], ['衙门口东', null], ['后吕村站', null], ['房山东站', null], ['良乡站', '08:31']],
     },
     {
       lineCode: 'SR_S1', direction: '西行 · 开往 良乡站', trainNo: 'S106',
-      stops: [['乔庄东站', '11:59'], ['中仓站', '12:08'], ['北京东站', '12:22'], ['北京站', '12:35'], ['北京西站', '12:52'], ['衙门口东', '13:04'], ['后吕村站', '13:14'], ['房山东站', '13:24'], ['良乡站', '13:32']],
+      stops: [['乔庄东站', '11:59'], ['中仓站', '12:08', 1], ['北京东站', '12:22', 2], ['北京站', '12:35', 3], ['北京西站', '12:52', 3], ['衙门口东', '13:04', 2], ['后吕村站', '13:14', 2], ['房山东站', '13:24', 2], ['良乡站', '13:32']],
     },
     {
       lineCode: 'SR_S1', direction: '西行 · 开往 良乡站', trainNo: 'S108',
-      stops: [['乔庄东站', '17:53'], ['中仓站', '18:02'], ['北京东站', null], ['北京站', '18:22'], ['北京西站', '18:38'], ['衙门口东', '18:50'], ['后吕村站', null], ['房山东站', '19:08'], ['良乡站', '19:15']],
+      stops: [['乔庄东站', '17:53'], ['中仓站', '18:02', 1], ['北京东站', null], ['北京站', '18:22', 2], ['北京西站', '18:38', 3], ['衙门口东', '18:50', 2], ['后吕村站', null], ['房山东站', '19:08', 2], ['良乡站', '19:15']],
     },
     {
       lineCode: 'SR_S1', direction: '西行 · 开往 良乡站', trainNo: 'S110',
-      stops: [['乔庄东站', '18:27'], ['中仓站', null], ['北京东站', null], ['北京站', '18:51'], ['北京西站', '19:07'], ['衙门口东', null], ['后吕村站', null], ['房山东站', '19:34'], ['良乡站', '19:41']],
+      stops: [['乔庄东站', '18:27'], ['中仓站', null], ['北京东站', null], ['北京站', '18:51', 2], ['北京西站', '19:07', 3], ['衙门口东', null], ['后吕村站', null], ['房山东站', '19:34', 2], ['良乡站', '19:41']],
     },
     {
       lineCode: 'SR_S1', direction: '西行 · 开往 良乡站', trainNo: 'S112',
-      stops: [['乔庄东站', '19:02'], ['中仓站', null], ['北京东站', null], ['北京站', '19:22'], ['北京西站', '19:38'], ['衙门口东', '19:50'], ['后吕村站', null], ['房山东站', '20:07'], ['良乡站', '20:12']],
+      stops: [['乔庄东站', '19:02'], ['中仓站', null], ['北京东站', null], ['北京站', '19:22', 2], ['北京西站', '19:38', 3], ['衙门口东', '19:50', 2], ['后吕村站', null], ['房山东站', '20:07', 2], ['良乡站', '20:12']],
     },
 
     // === 市郊 S2 线 SR_S2 (南口站 ⇄ 八达岭站 ⇄ 延庆站 / 康庄站—沙城站，无黄土店站) ===
     // 亿通行日期体系：weekday = 周二至周四，weekend = 周五至周一及节假日（含 S287/S288 开往康庄、沙城！）
     {
       lineCode: 'SR_S2', direction: '开往 延庆/沙城', trainNo: 'S201',
-      stops: [['南口站', '09:03'], ['八达岭站', '09:52'], ['延庆站', '10:07']],
+      stops: [['南口站', '09:03'], ['八达岭站', '09:52', 3], ['延庆站', '10:07']],
     },
     {
       lineCode: 'SR_S2', direction: '开往 延庆/沙城', trainNo: 'S287', weekendOnly: true,
-      stops: [['南口站', '10:28'], ['八达岭站', '11:14'], ['康庄站', '11:40'], ['沙城站', '12:17']],
+      // 12306: 八达岭 11:11/11:14 (停3分), 康庄 11:26/11:40 (停14分)
+      stops: [['南口站', '10:28'], ['八达岭站', '11:14', 3], ['康庄站', '11:40', 14], ['沙城站', '12:17']],
     },
     {
       lineCode: 'SR_S2', direction: '开往 延庆/沙城', trainNo: 'S205',
-      stops: [['南口站', '18:49'], ['八达岭站', '19:39'], ['延庆站', '19:54']],
+      stops: [['南口站', '18:49'], ['八达岭站', '19:39', 3], ['延庆站', '19:54']],
     },
     {
       lineCode: 'SR_S2', direction: '开往 南口站', trainNo: 'S202',
@@ -967,95 +973,101 @@ function buildCalendarTimetable(
     },
     {
       lineCode: 'SR_S2', direction: '开往 南口站', trainNo: 'S288', weekendOnly: true,
-      stops: [['沙城站', '12:32'], ['康庄站', '13:15'], ['八达岭站', '13:32'], ['南口站', '14:15']],
+      // 12306: 康庄 13:05/13:15 (停10分), 八达岭 13:29/13:32 (停3分)
+      stops: [['沙城站', '12:32'], ['康庄站', '13:15', 10], ['八达岭站', '13:32', 3], ['南口站', '14:15']],
     },
     {
       lineCode: 'SR_S2', direction: '开往 南口站', trainNo: 'S206',
-      stops: [['延庆站', '16:26'], ['八达岭站', '16:45'], ['南口站', '17:28']],
+      stops: [['延庆站', '16:26'], ['八达岭站', '16:45', 3], ['南口站', '17:28']],
     },
 
-    // === 怀密线 SR_S5 (12306 精确时刻：S501–S504 古北口全程 + S511–S518 怀柔北通勤) ===
+    // === 怀密线 SR_S5 (12306 精确时刻：S501–S504 古北口全程 + S511–S518 怀柔北通勤，含会车长停) ===
     {
       lineCode: 'SR_S5', direction: '开往 古北口站', trainNo: 'S515',
-      stops: [['北京北站', '06:36'], ['清河站', '06:51'], ['昌平北站', null], ['雁栖湖站', '07:58'], ['怀柔北站', '08:06']],
+      stops: [['北京北站', '06:36'], ['清河站', '06:51', 2], ['昌平北站', null], ['雁栖湖站', '07:58', 7], ['怀柔北站', '08:06']],
     },
     {
       lineCode: 'SR_S5', direction: '开往 古北口站', trainNo: 'S501',
-      stops: [['北京北站', '06:55'], ['清河站', '07:10'], ['昌平北站', '07:38'], ['雁栖湖站', '08:12'], ['怀柔北站', '08:23'], ['黑山寺站', '08:43'], ['古北口站', '09:25']],
+      stops: [['北京北站', '06:55'], ['清河站', '07:10', 2], ['昌平北站', '07:38', 3], ['雁栖湖站', '08:12', 2], ['怀柔北站', '08:23', 3], ['黑山寺站', '08:43', 2], ['古北口站', '09:25']],
     },
     {
       lineCode: 'SR_S5', direction: '开往 古北口站', trainNo: 'S511',
-      stops: [['北京北站', '10:01'], ['清河站', '10:16'], ['昌平北站', '10:40'], ['雁栖湖站', '11:33'], ['怀柔北站', '11:41']],
+      stops: [['北京北站', '10:01'], ['清河站', '10:16', 2], ['昌平北站', '10:40', 2], ['雁栖湖站', '11:33', 18], ['怀柔北站', '11:41']],
     },
     {
       lineCode: 'SR_S5', direction: '开往 古北口站', trainNo: 'S503',
-      stops: [['北京北站', '14:19'], ['清河站', '14:34'], ['昌平北站', '15:00'], ['雁栖湖站', '15:37'], ['怀柔北站', '15:48'], ['黑山寺站', '16:07'], ['古北口站', '16:50']],
+      stops: [['北京北站', '14:19'], ['清河站', '14:34', 2], ['昌平北站', '15:00', 3], ['雁栖湖站', '15:37', 3], ['怀柔北站', '15:48', 3], ['黑山寺站', '16:07', 2], ['古北口站', '16:50']],
     },
     {
       lineCode: 'SR_S5', direction: '开往 古北口站', trainNo: 'S517',
-      stops: [['北京北站', '16:10'], ['清河站', '16:25'], ['昌平北站', '16:49'], ['雁栖湖站', '17:45'], ['怀柔北站', '17:52']],
+      stops: [['北京北站', '16:10'], ['清河站', '16:25', 2], ['昌平北站', '16:49', 2], ['雁栖湖站', '17:45', 21], ['怀柔北站', '17:52']],
     },
     {
       lineCode: 'SR_S5', direction: '开往 古北口站', trainNo: 'S513',
-      stops: [['北京北站', '18:14'], ['清河站', '18:29'], ['昌平北站', '18:54'], ['雁栖湖站', '19:54'], ['怀柔北站', '20:02']],
+      stops: [['北京北站', '18:14'], ['清河站', '18:29', 2], ['昌平北站', '18:54', 3], ['雁栖湖站', '19:54', 25], ['怀柔北站', '20:02']],
     },
     {
       lineCode: 'SR_S5', direction: '开往 北京北站', trainNo: 'S512',
-      stops: [['怀柔北站', '07:03'], ['雁栖湖站', '07:10'], ['昌平北站', '07:46'], ['清河站', '08:25'], ['北京北站', '08:39']],
+      stops: [['怀柔北站', '07:03'], ['雁栖湖站', '07:10', 1], ['昌平北站', '07:46', 2], ['清河站', '08:25', 14], ['北京北站', '08:39']],
     },
     {
       lineCode: 'SR_S5', direction: '开往 北京北站', trainNo: 'S502',
-      stops: [['古北口站', '09:49'], ['黑山寺站', '10:27'], ['怀柔北站', '11:03'], ['雁栖湖站', '11:16'], ['昌平北站', '11:53'], ['清河站', '12:15'], ['北京北站', '12:29']],
+      stops: [['古北口站', '09:49'], ['黑山寺站', '10:27', 2], ['怀柔北站', '11:03', 14], ['雁栖湖站', '11:16', 4], ['昌平北站', '11:53', 3], ['清河站', '12:15', 2], ['北京北站', '12:29']],
     },
     {
       lineCode: 'SR_S5', direction: '开往 北京北站', trainNo: 'S516',
-      stops: [['怀柔北站', '11:34'], ['雁栖湖站', '11:46'], ['昌平北站', '12:18'], ['清河站', '12:43'], ['北京北站', '12:57']],
+      stops: [['怀柔北站', '11:34'], ['雁栖湖站', '11:46', 4], ['昌平北站', '12:18', 2], ['清河站', '12:43', 2], ['北京北站', '12:57']],
     },
     {
       lineCode: 'SR_S5', direction: '开往 北京北站', trainNo: 'S514',
-      stops: [['怀柔北站', '16:34'], ['雁栖湖站', '16:47'], ['昌平北站', '17:17'], ['清河站', '17:42'], ['北京北站', '17:56']],
+      stops: [['怀柔北站', '16:34'], ['雁栖湖站', '16:47', 4], ['昌平北站', '17:17', 2], ['清河站', '17:42', 2], ['北京北站', '17:56']],
     },
     {
       lineCode: 'SR_S5', direction: '开往 北京北站', trainNo: 'S504',
-      stops: [['古北口站', '17:20'], ['黑山寺站', '17:58'], ['怀柔北站', '18:30'], ['雁栖湖站', '18:41'], ['昌平北站', '19:13'], ['清河站', '19:38'], ['北京北站', '19:52']],
+      stops: [['古北口站', '17:20'], ['黑山寺站', '17:58', 2], ['怀柔北站', '18:30', 11], ['雁栖湖站', '18:41', 3], ['昌平北站', '19:13', 2], ['清河站', '19:38', 2], ['北京北站', '19:52']],
     },
     {
       lineCode: 'SR_S5', direction: '开往 北京北站', trainNo: 'S518',
-      stops: [['怀柔北站', '18:46'], ['雁栖湖站', '18:55'], ['昌平北站', '19:32'], ['清河站', '19:57'], ['北京北站', '20:11']],
+      stops: [['怀柔北站', '18:46'], ['雁栖湖站', '18:55', 2], ['昌平北站', '19:32', 3], ['清河站', '19:57', 2], ['北京北站', '20:11']],
     },
 
     // === 通密线 SR_S6 (12306 精确时刻：S601–S604 密云北主线 + S611–S612 怀柔北支线) ===
     {
       lineCode: 'SR_S6', direction: '开往 怀柔北/密云北', trainNo: 'S611',
-      stops: [['通州西站', '07:25'], ['顺义站', '07:50'], ['牛栏山站', '08:02'], ['怀柔站', '08:19'], ['雁栖湖站', '08:31'], ['怀柔北站', '08:38']],
+      stops: [['通州西站', '07:25'], ['顺义站', '07:50', 2], ['牛栏山站', '08:02', 2], ['怀柔站', '08:19', 2], ['雁栖湖站', '08:31', 2], ['怀柔北站', '08:38']],
     },
     {
       lineCode: 'SR_S6', direction: '开往 怀柔北/密云北', trainNo: 'S603',
-      stops: [['通州西站', '08:58'], ['顺义站', '09:23'], ['牛栏山站', '09:35'], ['怀柔站', '09:52'], ['密云北站', '10:14']],
+      stops: [['通州西站', '08:58'], ['顺义站', '09:23', 2], ['牛栏山站', '09:35', 2], ['怀柔站', '09:52', 2], ['密云北站', '10:14']],
     },
     {
       lineCode: 'SR_S6', direction: '开往 怀柔北/密云北', trainNo: 'S601',
-      stops: [['通州西站', '18:00'], ['顺义站', '18:33'], ['牛栏山站', '18:53'], ['怀柔站', '19:21'], ['密云北站', '19:43']],
+      // 12306: 顺义 18:23/18:33 (停10分), 牛栏山 18:43/18:53 (停10分), 怀柔 19:08/19:21 (停13分)
+      stops: [['通州西站', '18:00'], ['顺义站', '18:33', 10], ['牛栏山站', '18:53', 10], ['怀柔站', '19:21', 13], ['密云北站', '19:43']],
     },
     {
       lineCode: 'SR_S6', direction: '开往 通州西站', trainNo: 'S602',
-      stops: [['密云北站', '07:10'], ['怀柔站', '07:34'], ['牛栏山站', '07:50'], ['顺义站', '08:02'], ['通州西站', '08:26']],
+      stops: [['密云北站', '07:10'], ['怀柔站', '07:34', 2], ['牛栏山站', '07:50', 2], ['顺义站', '08:02', 2], ['通州西站', '08:26']],
     },
     {
       lineCode: 'SR_S6', direction: '开往 通州西站', trainNo: 'S604',
-      stops: [['密云北站', '16:11'], ['怀柔站', '16:35'], ['牛栏山站', '16:51'], ['顺义站', '17:05'], ['通州西站', '17:29']],
+      stops: [['密云北站', '16:11'], ['怀柔站', '16:35', 2], ['牛栏山站', '16:51', 2], ['顺义站', '17:05', 3], ['通州西站', '17:29']],
     },
     {
       lineCode: 'SR_S6', direction: '开往 通州西站', trainNo: 'S612',
-      stops: [['怀柔北站', '17:26'], ['雁栖湖站', '17:35'], ['怀柔站', '17:47'], ['牛栏山站', '18:03'], ['顺义站', '18:15'], ['通州西站', '18:39']],
+      stops: [['怀柔北站', '17:26'], ['雁栖湖站', '17:35', 2], ['怀柔站', '17:47', 2], ['牛栏山站', '18:03', 2], ['顺义站', '18:15', 2], ['通州西站', '18:39']],
     },
   ];
 
   // Resolve suburban stations by name
   const subStByName = new Map<string, number>();
+  const subStByLineName = new Map<string, number>();
   for (const st of net.stations) {
-    if (st.lines.some((l) => l.startsWith('SR_'))) {
-      subStByName.set(st.name, st.id);
+    for (const lc of st.lines) {
+      if (lc.startsWith('SR_')) {
+        subStByLineName.set(`${lc}|${st.name}`, st.id);
+        if (!subStByName.has(st.name)) subStByName.set(st.name, st.id);
+      }
     }
   }
 
@@ -1064,10 +1076,12 @@ function buildCalendarTimetable(
     const ids: number[] = [];
     const absMins: Array<number | null> = [];
     const skipStationIds: number[] = [];
+    const stoppingTimes: Record<number, number> = {};
     let valid = true;
 
-    for (const [stName, hm] of sr.stops) {
-      const sid = subStByName.get(stName);
+    for (let si = 0; si < sr.stops.length; si++) {
+      const [stName, hm, dwellMin] = sr.stops[si];
+      const sid = subStByLineName.get(`${sr.lineCode}|${stName}`) ?? subStByName.get(stName);
       if (sid === undefined) {
         valid = false;
         break;
@@ -1078,11 +1092,15 @@ function buildCalendarTimetable(
         skipStationIds.push(sid);
       } else {
         absMins.push(parseHmToMin(hm, false).min);
+        if (si > 0 && si < sr.stops.length - 1 && dwellMin && dwellMin > 0) {
+          stoppingTimes[sid] = dwellMin;
+        }
       }
     }
     if (!valid || ids.length < 2 || absMins[0] === null) continue;
 
     // Interpolate pass-through timestamps for any skipped intermediate stops proportionally by nominal edge duration
+    // (subtracting any destination station dwell so pass-through timing matches actual running segment!)
     const filledSec: number[] = new Array(ids.length).fill(0);
     for (let i = 0; i < ids.length; i++) {
       if (absMins[i] !== null) {
@@ -1100,7 +1118,9 @@ function buildCalendarTimetable(
             tot += d;
             if (k < i) part += d;
           }
-          filledSec[i] = Math.round(absMins[p]! * 60 + ((absMins[q]! - absMins[p]!) * 60 * part) / Math.max(1, tot));
+          const qDwellSec = (stoppingTimes[ids[q]] ?? 0) * 60;
+          const runSpanSec = Math.max(120, (absMins[q]! - absMins[p]!) * 60 - qDwellSec);
+          filledSec[i] = Math.round(absMins[p]! * 60 + (runSpanSec * part) / Math.max(1, tot));
         }
       }
     }
@@ -1122,8 +1142,88 @@ function buildCalendarTimetable(
       stationIds: ids,
       terminusStationId: ids[ids.length - 1],
       ...(skipStationIds.length > 0 ? { skipStationIds } : {}),
+      ...(Object.keys(stoppingTimes).length > 0 ? { stoppingTimes } : {}),
     });
     trips.push({ patternId: pid, startSec, relSecs });
+  }
+
+  // Stitch matching 房-9跨线车 halves at 郭公庄 into seamless 24-stop through-running trains!
+  // Morning: M25 进城 房-9跨线车 (阎村东->郭公庄) + M9 北行 房-9跨线车 (郭公庄->国家图书馆)
+  // Evening: M9 南行 房-9跨线车 (国家图书馆->郭公庄) + M25 出城 房-9跨线车 (郭公庄->阎村东)
+  {
+    const stitchPairs: Array<[string, string, string, string]> = [
+      ['M25', '进城', 'M9', '北行'],
+      ['M9', '南行', 'M25', '出城'],
+    ];
+    const removedTripIdxs = new Set<number>();
+    const stitchedTrips: CompiledTrip[] = [];
+
+    for (const [firstLine, firstDir, secondLine, secondDir] of stitchPairs) {
+      const firstIdxs: number[] = [];
+      const secondIdxs: number[] = [];
+      for (let i = 0; i < trips.length; i++) {
+        if (removedTripIdxs.has(i)) continue;
+        const p = patterns[trips[i].patternId];
+        if (!p.planName.includes('跨线')) continue;
+        if (p.lineCode === firstLine && p.direction === firstDir) firstIdxs.push(i);
+        else if (p.lineCode === secondLine && p.direction === secondDir) secondIdxs.push(i);
+      }
+
+      const usedSecond = new Set<number>();
+      for (const fi of firstIdxs) {
+        const t1 = trips[fi];
+        const p1 = patterns[t1.patternId];
+        const arrAtJunction = t1.startSec + t1.relSecs[t1.relSecs.length - 1];
+
+        let bestSi = -1;
+        let bestDiff = 180; // match within 3 minutes at 郭公庄
+        for (const si of secondIdxs) {
+          if (usedSecond.has(si)) continue;
+          const diff = Math.abs(trips[si].startSec - arrAtJunction);
+          if (diff <= bestDiff) {
+            bestDiff = diff;
+            bestSi = si;
+          }
+        }
+        if (bestSi < 0) continue;
+
+        usedSecond.add(bestSi);
+        removedTripIdxs.add(fi);
+        removedTripIdxs.add(bestSi);
+
+        const t2 = trips[bestSi];
+        const p2 = patterns[t2.patternId];
+        // Ensure junction station matches (郭公庄)
+        const overlap = p1.stationIds[p1.stationIds.length - 1] === p2.stationIds[0] ? 1 : 0;
+        const mergedIds = [...p1.stationIds, ...p2.stationIds.slice(overlap)];
+        const mergedRel = [
+          ...t1.relSecs,
+          ...t2.relSecs.slice(overlap).map((r) => Math.max(t1.relSecs[t1.relSecs.length - 1], t2.startSec - t1.startSec + r)),
+        ];
+        const pid = getOrCreatePattern({
+          lineCode: firstLine,
+          direction: firstDir,
+          planName: '房-9跨线车',
+          isShortTurn: false,
+          isExpress: false,
+          isLoop: false,
+          isThrough: true,
+          throughLineCode: secondLine,
+          throughDirection: secondDir,
+          throughSplitIdx: p1.stationIds.length - 1,
+          stationIds: mergedIds,
+          terminusStationId: mergedIds[mergedIds.length - 1],
+        });
+        stitchedTrips.push({ patternId: pid, startSec: t1.startSec, relSecs: mergedRel });
+      }
+    }
+
+    if (stitchedTrips.length > 0) {
+      const kept = trips.filter((_, idx) => !removedTripIdxs.has(idx));
+      trips.length = 0;
+      trips.push(...kept, ...stitchedTrips);
+      console.log(`[timetable_${calendar}] Stitched ${stitchedTrips.length} continuous 房-9跨线车 through-running trips!`);
+    }
   }
 
   trips.sort((a, b) => a.startSec - b.startSec);

@@ -239,6 +239,70 @@ describe('Beijing Rail Time Map core invariants', () => {
     for (const no of ['S101', 'S111', 'S201', 'S501', 'S601', 'S611']) {
       expect(allTrainNos.has(no)).toBe(true);
     }
+
+    // Suburban multi-minute layover simulation: S111 arrives Beijing West at 19:44, dwells 16 min, departs 20:00!
+    const bjWestSr = net.stations.find((s) => s.name === '北京西站' && s.lines.includes('SR_S1'))!;
+    const s111Dep = weekdayTt.stationIndex
+      .get(bjWestSr.id)
+      ?.get('SR_S1')
+      ?.get('东行 · 开往 乔庄东站')
+      ?.find((d) => d.trainNo === 'S111');
+    expect(s111Dep).toBeDefined();
+    expect(s111Dep?.stoppingTimes?.[bjWestSr.id]).toBe(16);
+    const simCheck = new TrainSimulator(net, byPairKey);
+    // At 19:50 (during 19:44..20:00 layover), S111 MUST be parked at 北京西站 with layoverMinutes = 16!
+    const s111At1950 = simCheck.getTripDetail(weekdayTt, s111Dep!.tripIndex, 19 * 3600 + 50 * 60);
+    expect(s111At1950?.isStopped).toBe(true);
+    expect(s111At1950?.layoverStationId).toBe(bjWestSr.id);
+    expect(s111At1950?.layoverMinutes).toBe(16);
+    expect(Math.hypot(s111At1950!.x - bjWestSr.x, s111At1950!.y - bjWestSr.y)).toBeLessThan(2.0);
+    // At 19:39 (running from 衙门口东 19:34 -> 北京西站 19:44), S111 is moving and nextArrivalSec is 19:44 (NOT 20:00!)
+    const s111At1939 = simCheck.getTripDetail(weekdayTt, s111Dep!.tripIndex, 19 * 3600 + 39 * 60);
+    expect(s111At1939?.isStopped).toBe(false);
+    expect(s111At1939?.nextArrivalSec).toBe(19 * 3600 + 44 * 60);
+
+    // M10 首经贸 <-> 丰台站 curved closed-loop slicing (never falls back to 2-point straight line!)
+    const sjm = net.stations.find((s) => s.name === '首经贸')!;
+    const ftz = net.stations.find((s) => s.name === '丰台站')!;
+    const m10Curve = net.edges.find(
+      (e) =>
+        e.lineCode === 'M10' &&
+        ((e.fromStationId === sjm.id && e.toStationId === ftz.id) ||
+          (e.fromStationId === ftz.id && e.toStationId === sjm.id)),
+    )!;
+    expect(m10Curve.waypoints.length / 2).toBeGreaterThanOrEqual(10);
+
+    // Parallel SR_S5 (red upper) vs SR_S6 (green lower) separation at 雁栖湖站 & 怀柔北站
+    const yqhS5 = net.stations.find((s) => s.name === '雁栖湖站' && s.lines.includes('SR_S5'))!;
+    const yqhS6 = net.stations.find((s) => s.name === '雁栖湖站' && s.lines.includes('SR_S6'))!;
+    expect(yqhS5.id).not.toBe(yqhS6.id);
+    expect(yqhS6.y).toBeGreaterThan(yqhS5.y + 5);
+
+    // Stitched continuous 房-9跨线车 through-running trains (苏庄 -> 国家图书馆, 24 stops, keeps M25 orange body)
+    const suzhuang = net.stations.find((s) => s.name === '苏庄')!;
+    const natLib = net.stations.find((s) => s.name === '国家图书馆')!;
+    const fang9Deps =
+      weekdayTt.stationIndex
+        .get(suzhuang.id)
+        ?.get('M25')
+        ?.get('进城')
+        ?.filter((d) => d.isThrough) ?? [];
+    expect(fang9Deps.length).toBeGreaterThanOrEqual(9);
+    expect(fang9Deps[0].terminusStationId).toBe(natLib.id);
+    const fang9OnLine9 = simCheck.getTripDetail(weekdayTt, fang9Deps[0].tripIndex, 8 * 3600 + 10 * 60);
+    expect(fang9OnLine9?.isThrough).toBe(true);
+    expect(fang9OnLine9?.lineCode).toBe('M25'); // Keeps Fangshan orange rolling stock on Line 9!
+
+    // Loop train seamless continuation (M2 / M10 never freezes after 1 lap!)
+    const m2LoopTrip = Array.from({ length: weekdayTt.tripCount }, (_, i) => i).find(
+      (i) => weekdayTt.patterns[weekdayTt.tripPatternId[i]].lineCode === 'M2' &&
+        weekdayTt.patterns[weekdayTt.tripPatternId[i]].isLoop &&
+        weekdayTt.tripStartSec[i] >= 8 * 3600 &&
+        weekdayTt.tripStartSec[i] <= 9 * 3600,
+    )!;
+    const m2NextLap = simCheck.findLoopContinuation(weekdayTt, m2LoopTrip, weekdayTt.tripEndSec[m2LoopTrip]);
+    expect(m2NextLap).toBeGreaterThanOrEqual(0);
+    expect(m2NextLap).not.toBe(m2LoopTrip);
   });
 
   it('plans multi-strategy routes with direct walk fix, official Beijing fares, and per-station breakdowns', () => {

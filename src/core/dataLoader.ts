@@ -7,16 +7,23 @@ import type {
   TimetableDataset,
 } from './types';
 
-const DATA_CACHE_VERSION = 'v2.4.2612.5';
+const DATA_CACHE_VERSION = 'v2.4.2612.8';
 const IDB_NAME = `birt-time-map-cache-${DATA_CACHE_VERSION}`;
 const IDB_STORE = 'blobs';
 
-// Automatically purge legacy v1 IndexedDB cache so stale pre-S2/S6 timetable IDs never shadow new data
+// Automatically purge legacy IndexedDB caches so stale timetable IDs or missing layovers never shadow new data
 if (typeof indexedDB !== 'undefined') {
-  try {
-    indexedDB.deleteDatabase('birt-time-map-cache-v1');
-  } catch {
-    // Ignore storage quota / private mode restrictions
+  for (const oldName of [
+    'birt-time-map-cache-v1',
+    'birt-time-map-cache-v2.4.2612.5',
+    'birt-time-map-cache-v2.4.2612.6',
+    'birt-time-map-cache-v2.4.2612.7',
+  ]) {
+    try {
+      indexedDB.deleteDatabase(oldName);
+    } catch {
+      // Ignore storage quota / private mode restrictions
+    }
   }
 }
 
@@ -146,6 +153,11 @@ export function decodeTimetableBinary(
 
   const metaBytes = new Uint8Array(buffer, 16, metaLen);
   const patterns = JSON.parse(new TextDecoder().decode(metaBytes)) as CompiledPattern[];
+  for (const p of patterns) {
+    if (p.skipStationIds && p.skipStationIds.length > 0) {
+      p.skipSet = new Set(p.skipStationIds);
+    }
+  }
 
   const metaPadded = Math.ceil(metaLen / 4) * 4;
   let off = 16 + metaPadded;
@@ -172,25 +184,32 @@ export function decodeTimetableBinary(
     tripEndSec[i] = start + stopRelSec[stopOff + stLen - 1];
 
     // Index departures for every non-terminus, non-skipped stop (matches official Beijing Subway station timetables!)
-    const skipSet = pat.skipStationIds ? new Set(pat.skipStationIds) : null;
+    const skipSet = pat.skipSet ?? null;
     const lastDepIdx = stLen - 1;
+    const splitIdx = pat.isThrough && pat.throughSplitIdx !== undefined ? pat.throughSplitIdx : -1;
     for (let s = 0; s < lastDepIdx; s++) {
       const stId = pat.stationIds[s];
       if (skipSet?.has(stId)) continue;
+      // On stitched through-running trains (e.g. 房-9跨线车), index first half under lineCode and
+      // second half (from junction station onward) under throughLineCode!
+      const useThrough = splitIdx >= 0 && s >= splitIdx && Boolean(pat.throughLineCode);
+      const idxLineCode = useThrough ? pat.throughLineCode! : pat.lineCode;
+      const idxDir = useThrough && pat.throughDirection ? pat.throughDirection : pat.direction;
+
       let byLine = stationIndex.get(stId);
       if (!byLine) {
         byLine = new Map();
         stationIndex.set(stId, byLine);
       }
-      let byDir = byLine.get(pat.lineCode);
+      let byDir = byLine.get(idxLineCode);
       if (!byDir) {
         byDir = new Map();
-        byLine.set(pat.lineCode, byDir);
+        byLine.set(idxLineCode, byDir);
       }
-      let list = byDir.get(pat.direction);
+      let list = byDir.get(idxDir);
       if (!list) {
         list = [];
-        byDir.set(pat.direction, list);
+        byDir.set(idxDir, list);
       }
       const hitsLoopCutoff =
         pat.loopCutoffStopIdx !== undefined &&
@@ -203,6 +222,7 @@ export function decodeTimetableBinary(
         isShortTurn: hitsLoopCutoff ? true : pat.isShortTurn,
         isExpress: pat.isExpress,
         isLoop: hitsLoopCutoff ? false : pat.isLoop,
+        isThrough: pat.isThrough,
         terminusStationId: hitsLoopCutoff ? pat.loopNextTerminusId! : pat.terminusStationId,
         planName: pat.planName,
         trainNo: pat.trainNo,
