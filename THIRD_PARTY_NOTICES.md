@@ -12,7 +12,7 @@ All original source code in this repository — including `src/`, `scripts/`, `c
 
 ## 2. Map-Derived Visual & Geometry Assets — `CC BY-NC-SA 4.0`
 
-The following files are derivative works compiled or extracted from **《北京轨道交通时间图》（Time Map of Beijing Internal Railway Transit）** by **@西直门城楼**:
+The following files are derivative works compiled or extracted from **《北京轨道交通时间图》（Time Map of Beijing Internal Railway Transit）** by **@西直门城楼** (https://space.bilibili.com/54041288):
 
 - `public/data/map_base.bin.gz`
 - `public/data/map_times.bin.gz`
@@ -67,3 +67,4 @@ Structured topology, transfer walking metadata, and compiled timetables under `d
 - **Vitest** — MIT License
 - **TypeScript** — Apache-2.0 License
 - **json5** — MIT License
+- **tsx** — MIT License
