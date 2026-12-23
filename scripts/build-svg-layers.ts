@@ -143,13 +143,16 @@ function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'birt-svg-'));
   fs.mkdirSync('public/data', { recursive: true });
 
-  console.log('Building Rust usvg+lyon vector compiler (release)...');
-  execFileSync(
-    'cargo',
-    ['build', '--release', '--manifest-path', 'crates/svg-to-webgl/Cargo.toml'],
-    { stdio: 'inherit' },
-  );
   const binExe = 'crates/svg-to-webgl/target/release/svg-to-webgl';
+  if (!process.env.SKIP_CARGO_BUILD) {
+    console.log('Building Rust usvg+lyon vector compiler (release)...');
+    execFileSync(
+      'cargo',
+      ['build', '--release', '--manifest-path', 'crates/svg-to-webgl/Cargo.toml'],
+      { stdio: 'inherit' },
+    );
+  }
+  const tolArg = process.env.BMG_TOLERANCE ? [process.env.BMG_TOLERANCE] : [];
 
   const jobs: Array<{ name: string; on: number[]; out: string }> = [
     { name: 'base', on: BASE_ON, out: 'public/data/map_base.bin.gz' },
@@ -165,7 +168,7 @@ function main() {
       execFileSync('pdftocairo', ['-svg', pdfPath, rawSvgPath], { stdio: 'pipe' });
       const cleanSvg = cleanRawSvgForUsvg(fs.readFileSync(rawSvgPath, 'utf8'));
       fs.writeFileSync(cleanSvgPath, cleanSvg, 'utf8');
-      execFileSync(binExe, [cleanSvgPath, job.out], { stdio: 'inherit' });
+      execFileSync(binExe, [cleanSvgPath, job.out, ...tolArg], { stdio: 'inherit' });
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

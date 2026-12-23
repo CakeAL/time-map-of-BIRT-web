@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -15,6 +16,9 @@ use usvg::{Node, Options, Paint, Tree};
 
 const WORLD_W: f32 = 2267.87;
 const WORLD_H: f32 = 2120.0;
+// u16 quantization step is ~0.0346 world units (2267.87 / 65535);
+// 0.06 world units is < 0.2 px even at 4x zoom, eliminating invisible sub-quantum micro-segments.
+const DEFAULT_TOLERANCE: f32 = 0.06;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -186,6 +190,7 @@ fn convert_to_lyon_path(skia_path: &usvg::tiny_skia_path::Path, ts: usvg::Transf
 fn walk_group(
     group: &usvg::Group,
     parent_opacity: f32,
+    tolerance: f32,
     fill_tess: &mut FillTessellator,
     stroke_tess: &mut StrokeTessellator,
     mesh: &mut VertexBuffers<GpuVertex, u32>,
@@ -198,7 +203,7 @@ fn walk_group(
     for child in group.children() {
         match child {
             Node::Group(g) => {
-                walk_group(g, group_op, fill_tess, stroke_tess, mesh);
+                walk_group(g, group_op, tolerance, fill_tess, stroke_tess, mesh);
             }
             Node::Path(p) => {
                 if !p.is_visible() {
@@ -221,7 +226,7 @@ fn walk_group(
                             usvg::FillRule::NonZero => FillRule::NonZero,
                             usvg::FillRule::EvenOdd => FillRule::EvenOdd,
                         };
-                        let opts = FillOptions::tolerance(0.015).with_fill_rule(rule);
+                        let opts = FillOptions::tolerance(tolerance).with_fill_rule(rule);
                         let paint = fill.paint();
                         let _ = fill_tess.tessellate_path(
                             &lyon_path,
@@ -276,7 +281,7 @@ fn walk_group(
                             usvg::LineJoin::Round => LineJoin::Round,
                             usvg::LineJoin::Bevel => LineJoin::Bevel,
                         };
-                        let opts = StrokeOptions::tolerance(0.015)
+                        let opts = StrokeOptions::tolerance(tolerance)
                             .with_line_width(stroke.width().get() * scale)
                             .with_line_cap(cap)
                             .with_line_join(join)
@@ -302,14 +307,160 @@ fn walk_group(
                 }
             }
             Node::Text(t) => {
-                walk_group(t.flattened(), group_op, fill_tess, stroke_tess, mesh);
+                walk_group(t.flattened(), group_op, tolerance, fill_tess, stroke_tess, mesh);
             }
             Node::Image(_) => {}
         }
     }
 }
 
-fn compile_svg_to_bin(in_svg: &Path, out_bin: &Path) {
+fn write_varint(out: &mut Vec<u8>, mut v: u32) {
+    while v >= 0x80 {
+        out.push(((v & 0x7f) as u8) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+#[inline]
+fn zigzag_i32(n: i32) -> u32 {
+    ((n << 1) ^ (n >> 31)) as u32
+}
+
+fn pack_bmg2(mesh: &VertexBuffers<GpuVertex, u32>) -> (Vec<u8>, u32, u32, u32) {
+    // 1. Cull zero-area degenerate triangles after u16 quantization, weld exact (x,y,rgba) vertices,
+    //    and reorder vertices in High-Water-Mark (HWM) first-use order along triangle emission order.
+    let mut vert_map: HashMap<u64, u32> = HashMap::with_capacity(mesh.vertices.len());
+    let mut new_x: Vec<u16> = Vec::with_capacity(mesh.vertices.len());
+    let mut new_y: Vec<u16> = Vec::with_capacity(mesh.vertices.len());
+    let mut new_rgba: Vec<u32> = Vec::with_capacity(mesh.vertices.len());
+    let mut hwm_codes: Vec<u32> = Vec::with_capacity(mesh.indices.len());
+
+    let mut next_vert: u32 = 0;
+    let mut kept_tris: u32 = 0;
+
+    for tri in mesh.indices.chunks_exact(3) {
+        let va = mesh.vertices[tri[0] as usize];
+        let vb = mesh.vertices[tri[1] as usize];
+        let vc = mesh.vertices[tri[2] as usize];
+
+        let ax = va.x as i64;
+        let ay = va.y as i64;
+        let bx = vb.x as i64;
+        let by = vb.y as i64;
+        let cx = vc.x as i64;
+        let cy = vc.y as i64;
+
+        // Drop zero-area / collapsed triangles after u16 quantization
+        if (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) == 0 {
+            continue;
+        }
+
+        kept_tris += 1;
+        for v in [va, vb, vc] {
+            let rgba = u32::from_le_bytes([v.r, v.g, v.b, v.flags]);
+            let key = (v.x as u64) | ((v.y as u64) << 16) | ((rgba as u64) << 32);
+            if let Some(&existing) = vert_map.get(&key) {
+                hwm_codes.push(next_vert - existing);
+            } else {
+                let nv = next_vert;
+                next_vert += 1;
+                vert_map.insert(key, nv);
+                new_x.push(v.x);
+                new_y.push(v.y);
+                new_rgba.push(rgba);
+                hwm_codes.push(0);
+            }
+        }
+    }
+
+    // 2. Build frequency-sorted color palette so hottest colors use 1-byte varints (0..127)
+    let mut color_counts: HashMap<u32, u32> = HashMap::new();
+    for &c in &new_rgba {
+        *color_counts.entry(c).or_insert(0) += 1;
+    }
+    let mut pal_entries: Vec<(u32, u32)> = color_counts.into_iter().collect();
+    pal_entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    let mut pal_lookup: HashMap<u32, u32> = HashMap::with_capacity(pal_entries.len());
+    let mut palette: Vec<u32> = Vec::with_capacity(pal_entries.len());
+    for (idx, (rgba, _)) in pal_entries.into_iter().enumerate() {
+        pal_lookup.insert(rgba, idx as u32);
+        palette.push(rgba);
+    }
+
+    // 3. RLE-encode per-vertex palette indices
+    let mut color_runs: Vec<(u32, u32)> = Vec::new();
+    let mut cur_pal: Option<u32> = None;
+    let mut run_len: u32 = 0;
+    for &rgba in &new_rgba {
+        let pi = pal_lookup[&rgba];
+        if cur_pal == Some(pi) {
+            run_len += 1;
+        } else {
+            if let Some(prev_pi) = cur_pal {
+                color_runs.push((prev_pi, run_len));
+            }
+            cur_pal = Some(pi);
+            run_len = 1;
+        }
+    }
+    if let Some(prev_pi) = cur_pal {
+        color_runs.push((prev_pi, run_len));
+    }
+
+    // 4. Pack binary format "BMG2":
+    //    [0..4]   "BMG2"
+    //    [4..8]   u32 vertCount
+    //    [8..12]  u32 indexCount
+    //    [12..16] u32 paletteCount
+    //    palette: paletteCount * 4 bytes (r, g, b, flags)
+    //    colorRuns: varint(runCount), then runCount * (varint(palIdx), varint(runLen))
+    //    dxStream: vertCount * varint(zigzag(x[i] - x[i-1]))
+    //    dyStream: vertCount * varint(zigzag(y[i] - y[i-1]))
+    //    hwmIdx:   indexCount * varint(code)  (0 => emit nextVert++, k>0 => nextVert - k)
+    let v_count = next_vert;
+    let i_count = kept_tris * 3;
+    let p_count = palette.len() as u32;
+
+    let mut out = Vec::with_capacity(16 + palette.len() * 4 + new_x.len() * 3 + hwm_codes.len());
+    out.extend_from_slice(b"BMG2");
+    out.extend_from_slice(&v_count.to_le_bytes());
+    out.extend_from_slice(&i_count.to_le_bytes());
+    out.extend_from_slice(&p_count.to_le_bytes());
+
+    for &rgba in &palette {
+        out.extend_from_slice(&rgba.to_le_bytes());
+    }
+
+    write_varint(&mut out, color_runs.len() as u32);
+    for (pi, len) in color_runs {
+        write_varint(&mut out, pi);
+        write_varint(&mut out, len);
+    }
+
+    let mut px: i32 = 0;
+    for &x in &new_x {
+        let xi = x as i32;
+        write_varint(&mut out, zigzag_i32(xi - px));
+        px = xi;
+    }
+
+    let mut py: i32 = 0;
+    for &y in &new_y {
+        let yi = y as i32;
+        write_varint(&mut out, zigzag_i32(yi - py));
+        py = yi;
+    }
+
+    for &code in &hwm_codes {
+        write_varint(&mut out, code);
+    }
+
+    (out, v_count, kept_tris, p_count)
+}
+
+fn compile_svg_to_bin(in_svg: &Path, out_bin: &Path, tolerance: f32) {
     let svg_data = fs::read(in_svg).expect("Failed to read input SVG");
     let mut opt = Options::default();
     opt.dpi = 72.0; // Exact 1:1 PDF point coordinates (prevents 96/72 = 1.333x scaling & bottom-right crop!)
@@ -327,35 +478,11 @@ fn compile_svg_to_bin(in_svg: &Path, out_bin: &Path) {
     let mut fill_tess = FillTessellator::new();
     let mut stroke_tess = StrokeTessellator::new();
 
-    walk_group(tree.root(), 1.0, &mut fill_tess, &mut stroke_tess, &mut mesh);
+    walk_group(tree.root(), 1.0, tolerance, &mut fill_tess, &mut stroke_tess, &mut mesh);
 
-    let v_count = mesh.vertices.len() as u32;
-    let i_count = mesh.indices.len() as u32;
-
-    // Pack binary format "BMG1":
-    //   [0..4]  "BMG1"
-    //   [4..8]  u32 vertexCount
-    //   [8..12] u32 indexCount
-    //   [12..16] u32 reserved (0)
-    //   [16 .. 16 + v*8] vertices (x:u16, y:u16, r:u8, g:u8, b:u8, flags:u8)
-    //   [.. + i*4] indices (u32 LE)
-    let mut out = Vec::with_capacity(16 + mesh.vertices.len() * 8 + mesh.indices.len() * 4);
-    out.extend_from_slice(b"BMG1");
-    out.extend_from_slice(&v_count.to_le_bytes());
-    out.extend_from_slice(&i_count.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-
-    for v in &mesh.vertices {
-        out.extend_from_slice(&v.x.to_le_bytes());
-        out.extend_from_slice(&v.y.to_le_bytes());
-        out.push(v.r);
-        out.push(v.g);
-        out.push(v.b);
-        out.push(v.flags);
-    }
-    for &idx in &mesh.indices {
-        out.extend_from_slice(&idx.to_le_bytes());
-    }
+    let orig_v = mesh.vertices.len();
+    let orig_t = mesh.indices.len() / 3;
+    let (out, v_count, tris, p_count) = pack_bmg2(&mesh);
 
     let mut gz = GzEncoder::new(Vec::new(), Compression::best());
     gz.write_all(&out).unwrap();
@@ -363,11 +490,15 @@ fn compile_svg_to_bin(in_svg: &Path, out_bin: &Path) {
     fs::write(out_bin, &gz_data).expect("Failed to write gzipped output bin");
 
     println!(
-        "[BMG1.gz] {} -> {} | verts={} tris={} | raw={:.1} KB, gz={:.1} KB",
+        "[BMG2.gz tol={:.3}] {} -> {} | verts={} (raw {}) tris={} (raw {}) pal={} | raw={:.1} KB, gz={:.1} KB",
+        tolerance,
         in_svg.display(),
         out_bin.display(),
         v_count,
-        i_count / 3,
+        orig_v,
+        tris,
+        orig_t,
+        p_count,
         out.len() as f64 / 1024.0,
         gz_data.len() as f64 / 1024.0
     );
@@ -375,9 +506,13 @@ fn compile_svg_to_bin(in_svg: &Path, out_bin: &Path) {
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    if args.len() != 3 {
-        eprintln!("Usage: svg-to-webgl <input.svg> <output.bin>");
+    if args.len() < 3 || args.len() > 4 {
+        eprintln!("Usage: svg-to-webgl <input.svg> <output.bin> [tolerance]");
         std::process::exit(1);
     }
-    compile_svg_to_bin(Path::new(&args[1]), Path::new(&args[2]));
+    let tol = args
+        .get(3)
+        .and_then(|s| s.parse::<f32>().ok())
+        .unwrap_or(DEFAULT_TOLERANCE);
+    compile_svg_to_bin(Path::new(&args[1]), Path::new(&args[2]), tol);
 }

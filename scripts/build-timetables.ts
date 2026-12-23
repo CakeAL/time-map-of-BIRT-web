@@ -1234,9 +1234,24 @@ function packTimetableBinary(patterns: CompiledPattern[], trips: CompiledTrip[])
   const metaBuf = Buffer.from(JSON.stringify(patterns), 'utf8');
   const metaPadded = Math.ceil(metaBuf.length / 4) * 4;
   const tripCount = trips.length;
-  let totalStops = 0;
-  for (const t of trips) totalStops += t.relSecs.length;
 
+  // Deduplicate identical stop relative-time profiles across trips (5-6x smaller stopRelSec!)
+  const profileOffsets = new Map<string, number>();
+  const uniqueRelSecs: number[] = [];
+  const tripStopOffsets = new Uint32Array(tripCount);
+  for (let i = 0; i < tripCount; i++) {
+    const arr = trips[i].relSecs;
+    const key = arr.join(',');
+    let startOff = profileOffsets.get(key);
+    if (startOff === undefined) {
+      startOff = uniqueRelSecs.length;
+      profileOffsets.set(key, startOff);
+      for (let k = 0; k < arr.length; k++) uniqueRelSecs.push(arr[k]);
+    }
+    tripStopOffsets[i] = startOff;
+  }
+
+  const totalStops = uniqueRelSecs.length;
   const startBytes = tripCount * 4;
   const patBytes = Math.ceil((tripCount * 2) / 4) * 4;
   const offBytes = tripCount * 4;
@@ -1262,40 +1277,38 @@ function packTimetableBinary(patterns: CompiledPattern[], trips: CompiledTrip[])
   }
   off += patBytes;
 
-  let stopCursor = 0;
   for (let i = 0; i < tripCount; i++) {
-    buf.writeUInt32LE(stopCursor, off + i * 4);
-    stopCursor += trips[i].relSecs.length;
+    buf.writeUInt32LE(tripStopOffsets[i], off + i * 4);
   }
   off += offBytes;
 
-  let relPos = off;
-  for (let i = 0; i < tripCount; i++) {
-    const arr = trips[i].relSecs;
-    for (let k = 0; k < arr.length; k++) {
-      buf.writeUInt16LE(arr[k], relPos);
-      relPos += 2;
-    }
+  for (let k = 0; k < totalStops; k++) {
+    buf.writeUInt16LE(uniqueRelSecs[k], off + k * 2);
   }
 
   return buf;
 }
 
 function main() {
-  const net = JSON.parse(fs.readFileSync('public/data/network.json', 'utf8')) as NetworkData;
+  const netRaw = fs.existsSync('public/data/network.json.gz')
+    ? zlib.gunzipSync(fs.readFileSync('public/data/network.json.gz')).toString('utf8')
+    : fs.readFileSync('public/data/network.json', 'utf8');
+  const net = JSON.parse(netRaw) as NetworkData;
   fs.mkdirSync('public/data', { recursive: true });
 
   for (const cal of ['weekday', 'weekend'] as const) {
     const { patterns, trips } = buildCalendarTimetable(net, cal);
     const bin = packTimetableBinary(patterns, trips);
-    const outPath = `public/data/timetable_${cal}.bin`;
-    fs.writeFileSync(outPath, bin);
-    const gzBytes = zlib.gzipSync(bin, { level: 9 }).length;
+    const gz = zlib.gzipSync(bin, { level: 9 });
+    const outPath = `public/data/timetable_${cal}.bin.gz`;
+    fs.writeFileSync(outPath, gz);
+    const legacyPath = `public/data/timetable_${cal}.bin`;
+    if (fs.existsSync(legacyPath)) fs.unlinkSync(legacyPath);
     const shortCount = patterns.filter((p) => p.isShortTurn).length;
     const expCount = patterns.filter((p) => p.isExpress).length;
     const dwellCount = patterns.filter((p) => p.stoppingTimes && Object.keys(p.stoppingTimes).length > 0).length;
     console.log(
-      `[timetable_${cal}.bin] patterns=${patterns.length} (shortTurn=${shortCount}, express=${expCount}, layover=${dwellCount}), trips=${trips.length}, raw=${(bin.length / 1024).toFixed(1)} KB, gz=${(gzBytes / 1024).toFixed(1)} KB`,
+      `[timetable_${cal}.bin.gz] patterns=${patterns.length} (shortTurn=${shortCount}, express=${expCount}, layover=${dwellCount}), trips=${trips.length}, raw=${(bin.length / 1024).toFixed(1)} KB, gz=${(gz.length / 1024).toFixed(1)} KB`,
     );
   }
 }

@@ -1,8 +1,8 @@
 :root {
   color-scheme: light;
-  --font-display: 'SmileySans-Oblique', 'Noto Sans SC', sans-serif;
-  --font-sans: 'Noto Sans SC', 'Source Han Sans SC', system-ui, -apple-system, sans-serif;
-  --font-num: 'DINish', 'Barlow Semi Condensed', ui-monospace, monospace;
+  --font-display: 'SmileySans-Oblique', 'Noto Sans SC', 'PingFang SC', sans-serif;
+  --font-sans: 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Hiragino Sans GB', system-ui, -apple-system, sans-serif;
+  --font-num: 'Barlow Semi Condensed', 'DINish', ui-monospace, monospace;
 
   --surface-canvas: #ffffff;
   --surface-bar: #0b173b;

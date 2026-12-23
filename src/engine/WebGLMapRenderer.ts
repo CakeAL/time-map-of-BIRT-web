@@ -534,12 +534,79 @@ export class WebGLMapRenderer {
         view.getUint8(2),
         view.getUint8(3),
       );
-      if (magic !== 'BMG1') throw new Error(`Invalid BMG1 magic in ${url}: ${magic}`);
+
+      let vertSlice: Uint8Array;
+      let idxSlice: Uint32Array;
       const vertCount = view.getUint32(4, true);
       const idxCount = view.getUint32(8, true);
-      const vertBytes = vertCount * 8;
-      const vertSlice = new Uint8Array(buf, 16, vertBytes);
-      const idxSlice = new Uint32Array(buf, 16 + vertBytes, idxCount);
+
+      if (magic === 'BMG2') {
+        const palCount = view.getUint32(12, true);
+        const palette = new Uint32Array(buf, 16, palCount);
+        const bytes = new Uint8Array(buf);
+        let pos = 16 + palCount * 4;
+
+        const readVarint = (): number => {
+          let res = 0;
+          let shift = 0;
+          while (true) {
+            const b = bytes[pos++];
+            res |= (b & 0x7f) << shift;
+            if ((b & 0x80) === 0) return res >>> 0;
+            shift += 7;
+          }
+        };
+
+        const vertBuf = new ArrayBuffer(vertCount * 8);
+        vertSlice = new Uint8Array(vertBuf);
+        const vU16 = new Uint16Array(vertBuf);
+        const vU32 = new Uint32Array(vertBuf);
+
+        // 1. Decode palette RLE color runs into each vertex's upper u32 (r, g, b, flags)
+        const runCount = readVarint();
+        let vi = 0;
+        for (let r = 0; r < runCount; r++) {
+          const rgba = palette[readVarint()];
+          const len = readVarint();
+          const end = vi + len;
+          while (vi < end) {
+            vU32[(vi << 1) | 1] = rgba;
+            vi++;
+          }
+        }
+
+        // 2. Decode zigzag-varint delta X & Y streams
+        let px = 0;
+        for (let i = 0; i < vertCount; i++) {
+          const u = readVarint();
+          px += (u >>> 1) ^ -(u & 1);
+          vU16[i << 2] = px;
+        }
+        let py = 0;
+        for (let i = 0; i < vertCount; i++) {
+          const u = readVarint();
+          py += (u >>> 1) ^ -(u & 1);
+          vU16[(i << 2) | 1] = py;
+        }
+
+        // 3. Decode High-Water-Mark (HWM) triangle indices
+        idxSlice = new Uint32Array(idxCount);
+        let nextVert = 0;
+        for (let i = 0; i < idxCount; i++) {
+          const code = readVarint();
+          if (code === 0) {
+            idxSlice[i] = nextVert++;
+          } else {
+            idxSlice[i] = nextVert - code;
+          }
+        }
+      } else if (magic === 'BMG1') {
+        const vertBytes = vertCount * 8;
+        vertSlice = new Uint8Array(buf, 16, vertBytes);
+        idxSlice = new Uint32Array(buf, 16 + vertBytes, idxCount);
+      } else {
+        throw new Error(`Invalid BMG magic in ${url}: ${magic}`);
+      }
 
       const gl = this.gl;
       const vao = gl.createVertexArray()!;
@@ -564,7 +631,7 @@ export class WebGLMapRenderer {
       else this.timesMesh = layer;
       this.onMeshLoaded?.();
     } catch (e) {
-      console.error('Failed to load BMG1 mesh:', url, e);
+      console.error('Failed to load BMG mesh:', url, e);
     }
   }
 
@@ -1022,20 +1089,35 @@ export class WebGLMapRenderer {
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         }
 
-        // Scale the ACTUAL original BJMINI.ai station vector in-place (6-lobe flower / twin arrows / normal ring!)
-        this.drawBmgMesh(
-          this.baseMesh,
-          vw,
-          vh,
-          cam,
-          1.0,
-          false,
-          st.x,
-          st.y,
-          this.popScale,
-          spec.radius * this.popScale,
-          spec.shape,
-        );
+        // Scale the ACTUAL original BJMINI.ai station vector in-place (scissor-clipped to tiny station bbox!)
+        const canvasEl = gl.canvas as HTMLCanvasElement;
+        const dprX = canvasEl.width / Math.max(1, vw);
+        const dprY = canvasEl.height / Math.max(1, vh);
+        const sx = (vw * 0.5 + (st.x - cam.x) * cam.zoom) * dprX;
+        const syGl = canvasEl.height - (vh * 0.5 + (st.y - cam.y) * cam.zoom) * dprY;
+        const padPx = Math.ceil((spec.radius * this.popScale + 3.0) * cam.zoom * Math.max(dprX, dprY));
+        const scX = Math.max(0, Math.floor(sx - padPx));
+        const scY = Math.max(0, Math.floor(syGl - padPx));
+        const scW = Math.min(canvasEl.width - scX, Math.ceil(sx + padPx) - scX);
+        const scH = Math.min(canvasEl.height - scY, Math.ceil(syGl + padPx) - scY);
+        if (scW > 0 && scH > 0) {
+          gl.enable(gl.SCISSOR_TEST);
+          gl.scissor(scX, scY, scW, scH);
+          this.drawBmgMesh(
+            this.baseMesh,
+            vw,
+            vh,
+            cam,
+            1.0,
+            false,
+            st.x,
+            st.y,
+            this.popScale,
+            spec.radius * this.popScale,
+            spec.shape,
+          );
+          gl.disable(gl.SCISSOR_TEST);
+        }
       }
     }
 

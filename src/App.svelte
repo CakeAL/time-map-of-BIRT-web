@@ -19,14 +19,19 @@
   import { WebGLMapRenderer } from './engine/WebGLMapRenderer';
   import BottomDockBar from './ui/BottomDockBar.svelte';
   import Icon from './ui/Icon.svelte';
-  import LayerDrawer from './ui/LayerDrawer.svelte';
-  import LegendInfoDialog from './ui/LegendInfoDialog.svelte';
-  import LineExplorerModal from './ui/LineExplorerModal.svelte';
+  import type LayerDrawer from './ui/LayerDrawer.svelte';
+  import type LegendInfoDialog from './ui/LegendInfoDialog.svelte';
+  import type LineExplorerModal from './ui/LineExplorerModal.svelte';
   import RouteEndpointPins from './ui/RouteEndpointPins.svelte';
   import SearchRoutePanel from './ui/SearchRoutePanel.svelte';
   import StationCard from './ui/StationCard.svelte';
-  import StationTimetableModal from './ui/StationTimetableModal.svelte';
+  import type StationTimetableModal from './ui/StationTimetableModal.svelte';
   import TrainTrackerPill from './ui/TrainTrackerPill.svelte';
+
+  let LayerDrawerComp = $state<typeof LayerDrawer | null>(null);
+  let LegendDialogComp = $state<typeof LegendInfoDialog | null>(null);
+  let LineExplorerComp = $state<typeof LineExplorerModal | null>(null);
+  let TimetableModalComp = $state<typeof StationTimetableModal | null>(null);
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let network = $state<NetworkData | null>(null);
@@ -112,10 +117,30 @@
     }
   }
 
-  // Lazy-load active calendar timetable automatically on calendar switch or Live Trains activation
+  // Lazy-load heavy UI modals only on first open (cuts initial JS & CSS parse/transfer!)
+  $effect(() => {
+    if (appState.showLayerDrawer && !LayerDrawerComp) {
+      void import('./ui/LayerDrawer.svelte').then((m) => (LayerDrawerComp = m.default));
+    }
+    if (appState.showLinesModal && !LineExplorerComp) {
+      void import('./ui/LineExplorerModal.svelte').then((m) => (LineExplorerComp = m.default));
+    }
+    if (appState.showTimetableModal && !TimetableModalComp) {
+      void import('./ui/StationTimetableModal.svelte').then((m) => (TimetableModalComp = m.default));
+    }
+    if (appState.showLegendDialog && !LegendDialogComp) {
+      void import('./ui/LegendInfoDialog.svelte').then((m) => (LegendDialogComp = m.default));
+    }
+  });
+
+  // Lazy-load active calendar timetable ONLY when needed (Live Trains, Route Planning, or Timetable Modal)
   $effect(() => {
     const cal = appState.calendar;
-    if (network) {
+    const needTimetable =
+      appState.showLiveTrains ||
+      appState.showTimetableModal ||
+      (appState.originStationId !== null && appState.destinationStationId !== null);
+    if (network && needTimetable) {
       void ensureTimetable(cal).then(() => {
         if (appState.originStationId !== null && appState.destinationStationId !== null) {
           recomputeRoutes();
@@ -136,7 +161,6 @@
     void appState.isPlaying;
     void appState.clockSec;
     void appState.speed;
-    void appState.fontScaleMultiplier;
     void appState.selectedStationId;
     void appState.originStationId;
     void appState.destinationStationId;
@@ -369,7 +393,6 @@
             showGrid: appState.showGrid,
             showIntervalTimes: appState.showIntervalTimes,
             showLiveTrains: appState.showLiveTrains,
-            fontScale: appState.fontScaleMultiplier,
             selectedStationId: appState.selectedStationId,
             activeRoute: appState.activeRoute,
             trainBuffer: simulator!.buffer,
@@ -739,24 +762,32 @@
       onOpenTimetable={(id, lc) => handleOpenTimetable(id, lc)}
     />
 
-    <LayerDrawer />
+    {#if LayerDrawerComp}
+      <LayerDrawerComp />
+    {/if}
 
-    <LineExplorerModal
-      net={network}
-      {lineMap}
-      onJumpToStation={(id) => focusStation(id, 1.85)}
-      onOpenTimetable={(id, lc) => handleOpenTimetable(id, lc)}
-    />
+    {#if LineExplorerComp}
+      <LineExplorerComp
+        net={network}
+        {lineMap}
+        onJumpToStation={(id) => focusStation(id, 1.85)}
+        onOpenTimetable={(id, lc) => handleOpenTimetable(id, lc)}
+      />
+    {/if}
 
-    <StationTimetableModal
-      net={network}
-      {lineMap}
-      timetable={activeTimetable}
-      initialLineCode={timetableInitLine}
-      onTrackTrip={handleTrackTrip}
-    />
+    {#if TimetableModalComp}
+      <TimetableModalComp
+        net={network}
+        {lineMap}
+        timetable={activeTimetable}
+        initialLineCode={timetableInitLine}
+        onTrackTrip={handleTrackTrip}
+      />
+    {/if}
 
-    <LegendInfoDialog />
+    {#if LegendDialogComp}
+      <LegendDialogComp />
+    {/if}
 
     <BottomDockBar
       {activeTrainCount}

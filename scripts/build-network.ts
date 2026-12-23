@@ -1239,13 +1239,14 @@ function main() {
     edges,
     transfers,
     virtualLinks,
-    lineBadges: ai.lineBadges,
   };
 
   fs.mkdirSync('public/data', { recursive: true });
   const jsonStr = JSON.stringify(output);
-  fs.writeFileSync('public/data/network.json', jsonStr);
-  const gz = zlib.gzipSync(jsonStr).length;
+  const gzBuf = zlib.gzipSync(jsonStr, { level: 9 });
+  fs.writeFileSync('public/data/network.json.gz', gzBuf);
+  if (fs.existsSync('public/data/network.json')) fs.unlinkSync('public/data/network.json');
+  const gz = gzBuf.length;
 
   console.log('\n=== Network Build & Integrity Report ===');
   console.log(`Lines: ${output.lines.length} | Stations: ${stations.length} (interpolated: ${unmatchedKeys.length})`);
@@ -1254,7 +1255,7 @@ function main() {
   console.log(`Transfers: ${transfers.length} (long hubs: ${longTransferStationIds.size}, virtual links: ${virtualLinks.length})`);
   console.log(`Zig-zag anomalies: ${zigzags.length}`);
   for (const z of zigzags) console.log('  !', z);
-  console.log(`Output: public/data/network.json (${(jsonStr.length / 1024).toFixed(1)} KB raw, ${(gz / 1024).toFixed(1)} KB gzip)`);
+  console.log(`Output: public/data/network.json.gz (${(jsonStr.length / 1024).toFixed(1)} KB raw, ${(gz / 1024).toFixed(1)} KB gzip)`);
 
   // Print spot-check coordinates for all stations reported by user!
   console.log('\n=== Spot-Check Reported Stations ===');

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { buildEdgeRuntimeGeoms, decodeTimetableBinary } from '../src/core/dataLoader';
 import { RoutePlanner } from '../src/core/routePlanner';
@@ -7,13 +8,18 @@ import { TRAIN_FLAG_STOPPED, TRAIN_STRIDE, TrainSimulator } from '../src/core/tr
 import type { NetworkData } from '../src/core/types';
 
 function loadLocalNetwork(): NetworkData {
-  const fp = path.resolve('public/data/network.json');
-  return JSON.parse(fs.readFileSync(fp, 'utf8')) as NetworkData;
+  const gzFp = path.resolve('public/data/network.json.gz');
+  const raw = fs.existsSync(gzFp)
+    ? zlib.gunzipSync(fs.readFileSync(gzFp)).toString('utf8')
+    : fs.readFileSync(path.resolve('public/data/network.json'), 'utf8');
+  return JSON.parse(raw) as NetworkData;
 }
 
 function loadLocalTimetable(cal: 'weekday' | 'weekend') {
-  const fp = path.resolve(`public/data/timetable_${cal}.bin`);
-  const nodeBuf = fs.readFileSync(fp);
+  const gzFp = path.resolve(`public/data/timetable_${cal}.bin.gz`);
+  const nodeBuf = fs.existsSync(gzFp)
+    ? zlib.gunzipSync(fs.readFileSync(gzFp))
+    : fs.readFileSync(path.resolve(`public/data/timetable_${cal}.bin`));
   const ab = nodeBuf.buffer.slice(nodeBuf.byteOffset, nodeBuf.byteOffset + nodeBuf.byteLength);
   return decodeTimetableBinary(ab, cal);
 }
