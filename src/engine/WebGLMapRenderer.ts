@@ -1,9 +1,9 @@
 import type {
   EdgeRuntimeGeom,
-  LineStyleKind,
   NetworkData,
   RoutePlan,
-  StationSymbolType,
+  StationInfo,
+  TransferRule,
 } from '../core/types';
 import {
   MAX_RENDER_TRAINS,
@@ -12,71 +12,25 @@ import {
 } from '../core/trainSimulator';
 import type { CameraSpring } from './CameraSpring';
 import {
-  AI_QUATREFOIL_PATH,
-  AI_RAILWAY_STATION_PATH,
-  AI_SCALLOP_SEAL_PATH,
-  AI_TRANSFER_ARROW_BODY_1,
-  AI_TRANSFER_ARROW_BODY_2,
-  AI_TRANSFER_ARROW_COLOR,
-  AI_TRANSFER_ARROW_WING_1,
-  AI_TRANSFER_ARROW_WING_2,
-} from '../ui/aiSymbols';
-import {
   ATLAS_FRAG,
   ATLAS_VERT,
   GRID_FRAG,
   GRID_VERT,
   MESH_FRAG,
   MESH_VERT,
-  STATION_FRAG,
-  STATION_VERT,
-  TRACK_FRAG,
-  TRACK_VERT,
+  PULSE_FRAG,
+  PULSE_VERT,
+  STENCIL_CIRCLE_FRAG,
+  STENCIL_CIRCLE_VERT,
+  STENCIL_TRACK_FRAG,
+  STENCIL_TRACK_VERT,
   TRAIN_FRAG,
   TRAIN_VERT,
 } from './shaders';
 
-function tintWithWhite(hex: string, mixWhite: number): string {
-  const n = parseInt(hex.replace('#', ''), 16);
-  const r = Math.round(((n >> 16) & 255) * (1 - mixWhite) + 255 * mixWhite);
-  const g = Math.round(((n >> 8) & 255) * (1 - mixWhite) + 255 * mixWhite);
-  const b = Math.round((n & 255) * (1 - mixWhite) + 255 * mixWhite);
-  return `rgb(${r}, ${g}, ${b})`;
-}
-
 function hexToRgb01(hex: string): [number, number, number] {
   const n = parseInt(hex.replace('#', ''), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
-}
-
-function styleToId(style: LineStyleKind): number {
-  switch (style) {
-    case 'metro':
-      return 0;
-    case 'metro_express':
-      return 1;
-    case 'suburban_double':
-      return 2;
-    case 'airport':
-      return 3;
-    case 'tram':
-      return 4;
-  }
-}
-
-function symbolToId(sym: StationSymbolType): number {
-  switch (sym) {
-    case 'metro_normal':
-      return 0;
-    case 'metro_transfer':
-      return 1;
-    case 'metro_long_transfer':
-      return 2;
-    case 'metro_near_railway':
-      return 3;
-    case 'suburban_station':
-      return 4;
-  }
 }
 
 function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
@@ -112,7 +66,6 @@ async function fetchMaybeGzipped(url: string): Promise<ArrayBuffer> {
   if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
   const buf = await res.arrayBuffer();
   const head = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
-  // Check gzip magic 0x1f 0x8b
   if (head[0] === 0x1f && head[1] === 0x8b && typeof DecompressionStream !== 'undefined') {
     const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
     return await new Response(stream).arrayBuffer();
@@ -136,23 +89,30 @@ export interface RenderFrameParams {
   showLiveTrains: boolean;
   fontScale: number;
   selectedStationId: number | null;
-  originStationId: number | null;
-  destinationStationId: number | null;
   activeRoute: RoutePlan | null;
   trainBuffer: Float32Array;
   trainCount: number;
   suburbanLabels: SuburbanTrainLabel[];
 }
 
+function stationClipSpec(st: StationInfo): { radius: number; shape: number } {
+  if (st.symbolType === 'suburban_station' || st.symbolType === 'metro_near_railway') {
+    return { radius: 9.0, shape: 1.0 }; // Exact 6-lobe smooth flower matching BJMINI.ai
+  }
+  if (st.symbolType === 'metro_transfer' || st.symbolType === 'metro_long_transfer') {
+    return { radius: 9.8, shape: 0.0 }; // Exact twin-arrow transfer circle + white halo
+  }
+  return { radius: 6.1, shape: 0.0 }; // Exact normal station circle + white halo
+}
+
 /**
- * Pure 100% WebGL2 120fps Renderer (0 SVG DOM nodes!):
- *   DC 1: World-space moving & scaling 田字格 architectural background
- *   DC 2: Pre-triangulated BMG1 Base Map (Rust usvg+lyon, 100% original BJMINI.ai, GPU Dark Mode)
- *   DC 3: Pre-triangulated BMG1 快捷时间 Layer (mutually exclusive with Live Trains)
- *   DC 4: Seamless 2-Pass Vector Route Highlight Ribbon
- *   DC 5: M3 Station Click Spring Pop & Expanding Ripple Pulses
- *   DC 6: 0-GC Instanced SDF Live Trains (1,000+ trains)
- *   DC 7: 4x-Supersampled Authentic Quatrefoil Route Shields, Scalloped Transfer Seals & Route Labels
+ * Pure 100% WebGL2 High-Performance Renderer (0 SVG DOM, 0 Redrawn Fake Tracks/Badges, 0-GC Hot Loop):
+ *   - Cached uniform locations (0 gl.getUniformLocation calls per frame!)
+ *   - Direct 2-bit GPU Stencil spotlight on original Rust-tessellated BJMINI.ai meshes:
+ *       Bit 0x01 -> original tracks, virtual walk links & station symbols from baseMesh
+ *       Bit 0x02 -> original quatrefoils, 6-lobe suburban shields & transfer seals from timesMesh
+ *   - In-place local-scale vector pop of the actual clicked station geometry from baseMesh
+ *   - Returns `isAnimating` so App.svelte enters 0%-GPU idle sleep when stationary
  */
 export class WebGLMapRenderer {
   private readonly gl: WebGL2RenderingContext;
@@ -160,69 +120,134 @@ export class WebGLMapRenderer {
   private readonly edgeGeoms: EdgeRuntimeGeom[];
   private readonly lineColorMap = new Map<
     string,
-    { light: [number, number, number]; dark: [number, number, number]; hex: string; darkHex: string }
+    { light: [number, number, number]; dark: [number, number, number] }
   >();
+  private readonly transferLookup = new Map<string, TransferRule>();
 
   private readonly gridProg: WebGLProgram;
   private readonly meshProg: WebGLProgram;
-  private readonly trackProg: WebGLProgram;
-  private readonly stationProg: WebGLProgram;
+  private readonly stencilTrackProg: WebGLProgram;
+  private readonly stencilCircleProg: WebGLProgram;
+  private readonly pulseProg: WebGLProgram;
   private readonly trainProg: WebGLProgram;
   private readonly atlasProg: WebGLProgram;
 
+  // Pre-cached uniform locations (eliminates ~30 driver lookups per frame!)
+  private readonly uGrid: {
+    viewport: WebGLUniformLocation | null;
+    camPos: WebGLUniformLocation | null;
+    camZoom: WebGLUniformLocation | null;
+    dark: WebGLUniformLocation | null;
+    showGrid: WebGLUniformLocation | null;
+  };
+  private readonly uMesh: {
+    worldSize: WebGLUniformLocation | null;
+    viewport: WebGLUniformLocation | null;
+    camPos: WebGLUniformLocation | null;
+    camZoom: WebGLUniformLocation | null;
+    dark: WebGLUniformLocation | null;
+    isTimesLayer: WebGLUniformLocation | null;
+    localCenter: WebGLUniformLocation | null;
+    localScale: WebGLUniformLocation | null;
+    opacity: WebGLUniformLocation | null;
+    clipRadius: WebGLUniformLocation | null;
+    clipShape: WebGLUniformLocation | null;
+  };
+  private readonly uStencilTrack: {
+    viewport: WebGLUniformLocation | null;
+    camPos: WebGLUniformLocation | null;
+    camZoom: WebGLUniformLocation | null;
+  };
+  private readonly uStencilCircle: {
+    viewport: WebGLUniformLocation | null;
+    camPos: WebGLUniformLocation | null;
+    camZoom: WebGLUniformLocation | null;
+  };
+  private readonly uPulse: {
+    viewport: WebGLUniformLocation | null;
+    camPos: WebGLUniformLocation | null;
+    camZoom: WebGLUniformLocation | null;
+    center: WebGLUniformLocation | null;
+    radius: WebGLUniformLocation | null;
+    pulseAge: WebGLUniformLocation | null;
+    dark: WebGLUniformLocation | null;
+    color: WebGLUniformLocation | null;
+  };
+  private readonly uTrain: {
+    viewport: WebGLUniformLocation | null;
+    camPos: WebGLUniformLocation | null;
+    camZoom: WebGLUniformLocation | null;
+    alpha: WebGLUniformLocation | null;
+    time: WebGLUniformLocation | null;
+    dark: WebGLUniformLocation | null;
+  };
+  private readonly uAtlas: {
+    atlas: WebGLUniformLocation | null;
+    viewport: WebGLUniformLocation | null;
+    camPos: WebGLUniformLocation | null;
+    camZoom: WebGLUniformLocation | null;
+    fontScale: WebGLUniformLocation | null;
+    layerAlpha: WebGLUniformLocation | null;
+  };
+
   private readonly emptyVao: WebGLVertexArrayObject;
+  private readonly quadVao: WebGLVertexArrayObject;
   private baseMesh: GpuMeshLayer = { vao: null, vbo: null, ebo: null, indexCount: 0 };
   private timesMesh: GpuMeshLayer = { vao: null, vbo: null, ebo: null, indexCount: 0 };
 
+  // Route track + virtual-link stencil geometry
   private readonly trackVao: WebGLVertexArrayObject;
   private readonly trackStateVbo: WebGLBuffer;
   private readonly trackSegCount: number;
   private readonly segEdgeIndex: Int32Array;
+  private readonly segVirtualPair: Array<readonly [number, number] | null>;
   private readonly trackStateData: Float32Array;
 
-  private readonly stationVao: WebGLVertexArrayObject;
-  private readonly stationDynVbo: WebGLBuffer;
-  private readonly stationDynData: Float32Array;
-  private readonly stationSpringScale: Float32Array;
-  private readonly stationSpringVel: Float32Array;
+  // Dynamic tight circle/6-lobe stencil masks for active route stations (Bit 0x01) & time shields (Bit 0x02)
+  private readonly baseMaskVao: WebGLVertexArrayObject;
+  private readonly baseMaskVbo: WebGLBuffer;
+  private baseMaskCount = 0;
+
+  private readonly timesMaskVao: WebGLVertexArrayObject;
+  private readonly timesMaskVbo: WebGLBuffer;
+  private timesMaskCount = 0;
 
   private readonly trainVao: WebGLVertexArrayObject;
   private readonly trainDynVbo: WebGLBuffer;
   private readonly trainGpuScratch = new Float32Array(MAX_RENDER_TRAINS * TRAIN_STRIDE);
 
-  // 4x Supersampled Route Quatrefoil Shields + Scalloped Transfer Seals + Route Station Labels
-  private readonly badgeCanvas: HTMLCanvasElement;
-  private readonly badgeCtx: CanvasRenderingContext2D;
-  private readonly badgeTex: WebGLTexture;
-  private readonly badgeVao: WebGLVertexArrayObject;
-  private readonly badgeVbo: WebGLBuffer;
-  private readonly badgeAtlasSize = 2048;
-  private routeBadgeCount = 0;
-  private lastRouteBadgeKey = '';
-
-  // Dedicated dynamic atlas for live suburban train numbers (S101, S201, S501, S601...)
+  // Compact 512x512 atlas ONLY for live suburban train numbers (S101, S288, S501, S601...)
   private readonly subBadgeCanvas: HTMLCanvasElement;
   private readonly subBadgeCtx: CanvasRenderingContext2D;
   private readonly subBadgeTex: WebGLTexture;
   private readonly subBadgeVao: WebGLVertexArrayObject;
   private readonly subBadgeVbo: WebGLBuffer;
+  private readonly subBadgeRowScratch = new Float32Array(64 * 12);
   private subBadgeCount = 0;
   private lastSubBadgeKey = '';
 
+  // Smooth transition mixes & single-station M3 Expressive pop spring
   private darkMix = 0;
   private gridMix = 1;
   private intervalMix = 1;
   private trainsMix = 0;
   private routeDimMix = 0;
+
   private lastSelectedStation: number | null = null;
+  private poppedStationId: number | null = null;
+  private popScale = 1.0;
+  private popVel = 0.0;
   private pulseStartTime = -10;
-  private lastTrackStateKey = '';
+  private lastRouteKey = '';
   private disposed = false;
+
+  onMeshLoaded?: () => void;
 
   constructor(canvas: HTMLCanvasElement, net: NetworkData, edgeGeoms: EdgeRuntimeGeom[]) {
     const gl = canvas.getContext('webgl2', {
       antialias: true,
       alpha: false,
+      stencil: true,
       desynchronized: true,
       powerPreference: 'high-performance',
     });
@@ -235,9 +260,15 @@ export class WebGLMapRenderer {
       this.lineColorMap.set(l.code, {
         light: hexToRgb01(l.color),
         dark: hexToRgb01(l.darkColor),
-        hex: l.color,
-        darkHex: l.darkColor,
       });
+    }
+    for (const tr of net.transfers) {
+      if (tr.badgeX !== undefined && tr.badgeY !== undefined) {
+        const k1 = `${tr.stationId}|${tr.toStationId ?? tr.stationId}|${tr.fromLine}|${tr.toLine}`;
+        this.transferLookup.set(k1, tr);
+        const k2 = `${tr.stationId}|${tr.toStationId ?? tr.stationId}`;
+        if (!this.transferLookup.has(k2)) this.transferLookup.set(k2, tr);
+      }
     }
 
     gl.enable(gl.BLEND);
@@ -245,16 +276,80 @@ export class WebGLMapRenderer {
 
     this.gridProg = createProgram(gl, GRID_VERT, GRID_FRAG);
     this.meshProg = createProgram(gl, MESH_VERT, MESH_FRAG);
-    this.trackProg = createProgram(gl, TRACK_VERT, TRACK_FRAG);
-    this.stationProg = createProgram(gl, STATION_VERT, STATION_FRAG);
+    this.stencilTrackProg = createProgram(gl, STENCIL_TRACK_VERT, STENCIL_TRACK_FRAG);
+    this.stencilCircleProg = createProgram(gl, STENCIL_CIRCLE_VERT, STENCIL_CIRCLE_FRAG);
+    this.pulseProg = createProgram(gl, PULSE_VERT, PULSE_FRAG);
     this.trainProg = createProgram(gl, TRAIN_VERT, TRAIN_FRAG);
     this.atlasProg = createProgram(gl, ATLAS_VERT, ATLAS_FRAG);
+
+    this.uGrid = {
+      viewport: gl.getUniformLocation(this.gridProg, 'u_viewport'),
+      camPos: gl.getUniformLocation(this.gridProg, 'u_camPos'),
+      camZoom: gl.getUniformLocation(this.gridProg, 'u_camZoom'),
+      dark: gl.getUniformLocation(this.gridProg, 'u_dark'),
+      showGrid: gl.getUniformLocation(this.gridProg, 'u_showGrid'),
+    };
+    this.uMesh = {
+      worldSize: gl.getUniformLocation(this.meshProg, 'u_worldSize'),
+      viewport: gl.getUniformLocation(this.meshProg, 'u_viewport'),
+      camPos: gl.getUniformLocation(this.meshProg, 'u_camPos'),
+      camZoom: gl.getUniformLocation(this.meshProg, 'u_camZoom'),
+      dark: gl.getUniformLocation(this.meshProg, 'u_dark'),
+      isTimesLayer: gl.getUniformLocation(this.meshProg, 'u_isTimesLayer'),
+      localCenter: gl.getUniformLocation(this.meshProg, 'u_localCenter'),
+      localScale: gl.getUniformLocation(this.meshProg, 'u_localScale'),
+      opacity: gl.getUniformLocation(this.meshProg, 'u_opacity'),
+      clipRadius: gl.getUniformLocation(this.meshProg, 'u_clipRadius'),
+      clipShape: gl.getUniformLocation(this.meshProg, 'u_clipShape'),
+    };
+    this.uStencilTrack = {
+      viewport: gl.getUniformLocation(this.stencilTrackProg, 'u_viewport'),
+      camPos: gl.getUniformLocation(this.stencilTrackProg, 'u_camPos'),
+      camZoom: gl.getUniformLocation(this.stencilTrackProg, 'u_camZoom'),
+    };
+    this.uStencilCircle = {
+      viewport: gl.getUniformLocation(this.stencilCircleProg, 'u_viewport'),
+      camPos: gl.getUniformLocation(this.stencilCircleProg, 'u_camPos'),
+      camZoom: gl.getUniformLocation(this.stencilCircleProg, 'u_camZoom'),
+    };
+    this.uPulse = {
+      viewport: gl.getUniformLocation(this.pulseProg, 'u_viewport'),
+      camPos: gl.getUniformLocation(this.pulseProg, 'u_camPos'),
+      camZoom: gl.getUniformLocation(this.pulseProg, 'u_camZoom'),
+      center: gl.getUniformLocation(this.pulseProg, 'u_center'),
+      radius: gl.getUniformLocation(this.pulseProg, 'u_radius'),
+      pulseAge: gl.getUniformLocation(this.pulseProg, 'u_pulseAge'),
+      dark: gl.getUniformLocation(this.pulseProg, 'u_dark'),
+      color: gl.getUniformLocation(this.pulseProg, 'u_color'),
+    };
+    this.uTrain = {
+      viewport: gl.getUniformLocation(this.trainProg, 'u_viewport'),
+      camPos: gl.getUniformLocation(this.trainProg, 'u_camPos'),
+      camZoom: gl.getUniformLocation(this.trainProg, 'u_camZoom'),
+      alpha: gl.getUniformLocation(this.trainProg, 'u_alpha'),
+      time: gl.getUniformLocation(this.trainProg, 'u_time'),
+      dark: gl.getUniformLocation(this.trainProg, 'u_dark'),
+    };
+    this.uAtlas = {
+      atlas: gl.getUniformLocation(this.atlasProg, 'u_atlas'),
+      viewport: gl.getUniformLocation(this.atlasProg, 'u_viewport'),
+      camPos: gl.getUniformLocation(this.atlasProg, 'u_camPos'),
+      camZoom: gl.getUniformLocation(this.atlasProg, 'u_camZoom'),
+      fontScale: gl.getUniformLocation(this.atlasProg, 'u_fontScale'),
+      layerAlpha: gl.getUniformLocation(this.atlasProg, 'u_layerAlpha'),
+    };
 
     this.emptyVao = gl.createVertexArray()!;
 
     const centeredQuadVbo = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, centeredQuadVbo);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+    this.quadVao = gl.createVertexArray()!;
+    gl.bindVertexArray(this.quadVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, centeredQuadVbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
     const unitQuadVbo = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, unitQuadVbo);
@@ -264,43 +359,31 @@ export class WebGLMapRenderer {
     void this.loadBmgMesh('./data/map_base.bin.gz', 'base');
     void this.loadBmgMesh('./data/map_times.bin.gz', 'times');
 
-    // === Exact OCG 98 Track Polylines (0.035 tolerance, zero Catmull-Rom corner overshoot!) ===
+    // === Tight Route Corridor Stencil Buffer (exact OCG 98 track centerlines + virtual links) ===
     const segRows: number[] = [];
     const segEdgeIdxList: number[] = [];
+    const segVirtList: Array<readonly [number, number] | null> = [];
     for (const edge of net.edges) {
-      const col = this.lineColorMap.get(edge.lineCode) ?? {
-        light: [0.2, 0.4, 0.8],
-        dark: [0.4, 0.65, 1.0],
-        hex: '#2563eb',
-        darkHex: '#60a5fa',
-      };
       const pts = edge.waypoints;
-      const w = edge.style === 'suburban_double' ? 4.6 : 4.8;
-      const stId = styleToId(edge.style);
-      const isSub = edge.style === 'suburban_double' ? 1 : 0;
+      // Tight corridor covering exact original .ai track + white rim without touching adjacent parallel lines
+      const halfW = edge.style === 'suburban_double' ? 4.4 : 3.4;
       for (let i = 0; i + 3 < pts.length; i += 2) {
-        segRows.push(
-          pts[i],
-          pts[i + 1],
-          pts[i + 2],
-          pts[i + 3],
-          col.light[0],
-          col.light[1],
-          col.light[2],
-          col.dark[0],
-          col.dark[1],
-          col.dark[2],
-          w,
-          stId,
-          edge.id,
-          isSub,
-        );
+        segRows.push(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], halfW);
         segEdgeIdxList.push(edge.id);
+        segVirtList.push(null);
+      }
+    }
+    for (const vl of net.virtualLinks) {
+      if (vl.points.length >= 4) {
+        segRows.push(vl.points[0], vl.points[1], vl.points[2], vl.points[3], 3.4);
+        segEdgeIdxList.push(-1);
+        segVirtList.push([vl.fromStationId, vl.toStationId]);
       }
     }
 
     this.trackSegCount = segEdgeIdxList.length;
     this.segEdgeIndex = Int32Array.from(segEdgeIdxList);
+    this.segVirtualPair = segVirtList;
     this.trackStateData = new Float32Array(this.trackSegCount);
 
     const trackStaticVbo = gl.createBuffer()!;
@@ -318,7 +401,7 @@ export class WebGLMapRenderer {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, trackStaticVbo);
-    const trackStride = 14 * 4;
+    const trackStride = 5 * 4;
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 2, gl.FLOAT, false, trackStride, 0);
     gl.vertexAttribDivisor(1, 1);
@@ -326,87 +409,37 @@ export class WebGLMapRenderer {
     gl.vertexAttribPointer(2, 2, gl.FLOAT, false, trackStride, 8);
     gl.vertexAttribDivisor(2, 1);
     gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 3, gl.FLOAT, false, trackStride, 16);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, trackStride, 16);
     gl.vertexAttribDivisor(3, 1);
-    gl.enableVertexAttribArray(4);
-    gl.vertexAttribPointer(4, 3, gl.FLOAT, false, trackStride, 28);
-    gl.vertexAttribDivisor(4, 1);
-    gl.enableVertexAttribArray(5);
-    gl.vertexAttribPointer(5, 4, gl.FLOAT, false, trackStride, 40);
-    gl.vertexAttribDivisor(5, 1);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, this.trackStateVbo);
-    gl.enableVertexAttribArray(6);
-    gl.vertexAttribPointer(6, 1, gl.FLOAT, false, 4, 0);
-    gl.vertexAttribDivisor(6, 1);
-
-    // === M3 Station Pop & Ripple Pulse ===
-    const stCount = net.stations.length;
-    const stStatic = new Float32Array(stCount * 11);
-    this.stationDynData = new Float32Array(stCount * 3);
-    this.stationSpringScale = new Float32Array(stCount).fill(1);
-    this.stationSpringVel = new Float32Array(stCount);
-
-    for (let i = 0; i < stCount; i++) {
-      const s = net.stations[i];
-      const col = this.lineColorMap.get(s.lines[0] ?? 'M1') ?? {
-        light: [0.15, 0.35, 0.65],
-        dark: [0.35, 0.6, 0.9],
-        hex: '#2255AA',
-        darkHex: '#60a5fa',
-      };
-      const isSub = s.symbolType === 'suburban_station' ? 1 : 0;
-      const radius =
-        s.symbolType === 'metro_transfer' || s.symbolType === 'metro_long_transfer' ? 7.4 : 4.6;
-      const b = i * 11;
-      stStatic[b] = s.x;
-      stStatic[b + 1] = s.y;
-      stStatic[b + 2] = col.light[0];
-      stStatic[b + 3] = col.light[1];
-      stStatic[b + 4] = col.light[2];
-      stStatic[b + 5] = col.dark[0];
-      stStatic[b + 6] = col.dark[1];
-      stStatic[b + 7] = col.dark[2];
-      stStatic[b + 8] = radius;
-      stStatic[b + 9] = symbolToId(s.symbolType);
-      stStatic[b + 10] = isSub;
-    }
-
-    const stStaticVbo = gl.createBuffer()!;
-    gl.bindBuffer(gl.ARRAY_BUFFER, stStaticVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, stStatic, gl.STATIC_DRAW);
-
-    this.stationDynVbo = gl.createBuffer()!;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.stationDynVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, this.stationDynData, gl.DYNAMIC_DRAW);
-
-    this.stationVao = gl.createVertexArray()!;
-    gl.bindVertexArray(this.stationVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, centeredQuadVbo);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, stStaticVbo);
-    const stStride = 11 * 4;
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, stStride, 0);
-    gl.vertexAttribDivisor(1, 1);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, stStride, 8);
-    gl.vertexAttribDivisor(2, 1);
-    gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 3, gl.FLOAT, false, stStride, 20);
-    gl.vertexAttribDivisor(3, 1);
     gl.enableVertexAttribArray(4);
-    gl.vertexAttribPointer(4, 3, gl.FLOAT, false, stStride, 32);
+    gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 4, 0);
     gl.vertexAttribDivisor(4, 1);
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.stationDynVbo);
-    gl.enableVertexAttribArray(5);
-    gl.vertexAttribPointer(5, 3, gl.FLOAT, false, 12, 0);
-    gl.vertexAttribDivisor(5, 1);
+    // === Dynamic Stencil Circle Buffers (Route Stations Bit 0x01 & Route Time Shields Bit 0x02) ===
+    const createMaskVao = (): { vao: WebGLVertexArrayObject; vbo: WebGLBuffer } => {
+      const vbo = gl.createBuffer()!;
+      const vao = gl.createVertexArray()!;
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, centeredQuadVbo);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 16, 0);
+      gl.vertexAttribDivisor(1, 1);
+      return { vao, vbo };
+    };
+    const baseMask = createMaskVao();
+    this.baseMaskVao = baseMask.vao;
+    this.baseMaskVbo = baseMask.vbo;
 
-    // === Live Trains ===
+    const timesMask = createMaskVao();
+    this.timesMaskVao = timesMask.vao;
+    this.timesMaskVbo = timesMask.vbo;
+
+    // === 0-GC Instanced Live Trains ===
     this.trainDynVbo = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.trainDynVbo);
     gl.bufferData(gl.ARRAY_BUFFER, MAX_RENDER_TRAINS * TRAIN_STRIDE * 4, gl.DYNAMIC_DRAW);
@@ -424,37 +457,7 @@ export class WebGLMapRenderer {
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
     gl.vertexAttribDivisor(2, 1);
 
-    // === 4x Supersampled Route Quatrefoil & Scalloped Seals Atlas ===
-    this.badgeCanvas = document.createElement('canvas');
-    this.badgeCanvas.width = this.badgeAtlasSize;
-    this.badgeCanvas.height = this.badgeAtlasSize;
-    this.badgeCtx = this.badgeCanvas.getContext('2d')!;
-    this.badgeTex = gl.createTexture()!;
-    gl.bindTexture(gl.TEXTURE_2D, this.badgeTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
-    this.badgeVbo = gl.createBuffer()!;
-    this.badgeVao = gl.createVertexArray()!;
-    gl.bindVertexArray(this.badgeVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, unitQuadVbo);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.badgeVbo);
-    const s = 12 * 4;
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, s, 0);
-    gl.vertexAttribDivisor(1, 1);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, s, 16);
-    gl.vertexAttribDivisor(2, 1);
-    gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, s, 32);
-    gl.vertexAttribDivisor(3, 1);
-
-    // === Suburban Train Number Micro-Badges (S101, S201, S501, S601...) ===
+    // === Live Suburban Train Number Micro-Pills (S101, S288, S501, S601...) ===
     this.subBadgeCanvas = document.createElement('canvas');
     this.subBadgeCanvas.width = 512;
     this.subBadgeCanvas.height = 512;
@@ -467,12 +470,16 @@ export class WebGLMapRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
     this.subBadgeVbo = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.subBadgeVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, this.subBadgeRowScratch.byteLength, gl.DYNAMIC_DRAW);
+
     this.subBadgeVao = gl.createVertexArray()!;
     gl.bindVertexArray(this.subBadgeVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, unitQuadVbo);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.subBadgeVbo);
+    const s = 12 * 4;
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 4, gl.FLOAT, false, s, 0);
     gl.vertexAttribDivisor(1, 1);
@@ -513,7 +520,6 @@ export class WebGLMapRenderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
       gl.bufferData(gl.ARRAY_BUFFER, vertSlice, gl.STATIC_DRAW);
 
-      // Layout: x:u16, y:u16 (norm 0..1), r:u8, g:u8, b:u8, flags:u8 (norm 0..1)
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.UNSIGNED_SHORT, true, 8, 0);
       gl.enableVertexAttribArray(1);
@@ -526,312 +532,111 @@ export class WebGLMapRenderer {
       const layer: GpuMeshLayer = { vao, vbo, ebo, indexCount: idxCount };
       if (target === 'base') this.baseMesh = layer;
       else this.timesMesh = layer;
+      this.onMeshLoaded?.();
     } catch (e) {
       console.error('Failed to load BMG1 mesh:', url, e);
     }
   }
 
   /**
-   * Renders 5x-supersampled 100% authentic BJMINI.ai route overlays:
-   * - Exact plump stroke-free pastel 4-petal quatrefoil shields (extracted from OCG 101!)
-   * - Exact BJMINI.ai station circles, twin-arrow transfer rings, and 6-lobe railway stations (OCG 102!)
-   * - Crisp 12-scallop transfer seals & Origin/Dest pins (NO duplicate station names, NO messy stencil clipping!)
+   * Builds surgical GPU stencil masks for the active route ONLY when the route changes:
+   *  - Track corridor + virtual transfer walk segments (Bit 0x01)
+   *  - Active route station symbols (Bit 0x01, exact circle or 6-lobe flower!)
+   *  - Active route interval time shields & long/virtual transfer seals (Bit 0x02, timesMesh ONLY!)
    */
-  private updateRouteBadges(route: RoutePlan | null, darkMode: boolean): void {
-    const key = route ? `${route.id}|${route.totalDurationSec}|${darkMode ? 1 : 0}` : '';
-    if (key === this.lastRouteBadgeKey) return;
-    this.lastRouteBadgeKey = key;
+  private syncRouteStencils(route: RoutePlan | null): void {
+    const routeKey = route ? `${route.id}|${route.totalDurationSec}` : '';
+    if (routeKey === this.lastRouteKey) return;
+    this.lastRouteKey = routeKey;
 
+    const gl = this.gl;
     if (!route) {
-      this.routeBadgeCount = 0;
+      this.baseMaskCount = 0;
+      this.timesMaskCount = 0;
+      this.trackStateData.fill(0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.trackStateVbo);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.trackStateData);
       return;
     }
 
-    const ctx = this.badgeCtx;
-    const S = this.badgeAtlasSize;
-    ctx.clearRect(0, 0, S, S);
-
-    let cxPack = 6;
-    let cyPack = 6;
-    let rowH = 0;
-    const rows: number[] = [];
-    const scalePx = 5.0;
-
-    const alloc = (pw: number, ph: number) => {
-      if (cxPack + pw + 6 >= S) {
-        cxPack = 6;
-        cyPack += rowH + 6;
-        rowH = 0;
-      }
-      if (cyPack + ph + 6 >= S) return null;
-      const pos = { x: cxPack, y: cyPack };
-      cxPack += pw + 6;
-      if (ph > rowH) rowH = ph;
-      return pos;
-    };
-
-    const pushQuad = (
-      worldX: number,
-      worldY: number,
-      slotX: number,
-      slotY: number,
-      pw: number,
-      ph: number,
-      fixedWorld = false,
-    ) => {
-      rows.push(
-        worldX,
-        worldY,
-        pw / scalePx,
-        ph / scalePx,
-        slotX / S,
-        slotY / S,
-        (slotX + pw) / S,
-        (slotY + ph) / S,
-        1,
-        0.1,
-        fixedWorld ? 0 : 1,
-        1,
-      );
-    };
-
-    const qfPath = new Path2D(AI_QUATREFOIL_PATH);
-    const arrowBody1 = new Path2D(AI_TRANSFER_ARROW_BODY_1);
-    const arrowWing1 = new Path2D(AI_TRANSFER_ARROW_WING_1);
-    const arrowBody2 = new Path2D(AI_TRANSFER_ARROW_BODY_2);
-    const arrowWing2 = new Path2D(AI_TRANSFER_ARROW_WING_2);
-    const sealPath = new Path2D(AI_SCALLOP_SEAL_PATH);
-    const railPath = new Path2D(AI_RAILWAY_STATION_PATH);
-
-    // 1. Exact BJMINI.ai stroke-free plump pastel quatrefoil shield
-    const drawAiQuatrefoil = (mins: number, lineHex: string, worldX: number, worldY: number) => {
-      const sz = 66;
-      const slot = alloc(sz, sz);
-      if (!slot) return;
-      ctx.save();
-      ctx.translate(slot.x + 2, slot.y + 3);
-      ctx.scale((sz - 4) / 11.56, (sz - 6) / 11.04);
-      ctx.fillStyle = darkMode ? '#152038' : tintWithWhite(lineHex, 0.80);
-      ctx.fill(qfPath);
-      ctx.restore();
-
-      ctx.save();
-      ctx.font = '700 31px "Barlow Semi Condensed", "DINish", system-ui, sans-serif';
-      ctx.fillStyle = darkMode ? tintWithWhite(lineHex, 0.56) : lineHex;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(mins), slot.x + sz * 0.5, slot.y + sz * 0.5 + 1);
-      ctx.restore();
-      pushQuad(worldX, worldY, slot.x, slot.y, sz, sz, true);
-    };
-
-    // 2. Exact BJMINI.ai station symbol (Regular ring / Twin-Arrow Transfer ring / 6-Lobe Railway ring)
-    const drawAiStationSymbol = (
-      st: NetworkData['stations'][number],
-      lineHex: string,
-    ) => {
-      const isTransfer =
-        st.symbolType === 'metro_transfer' || st.symbolType === 'metro_long_transfer';
-      const isRail =
-        st.symbolType === 'metro_near_railway' || st.symbolType === 'suburban_station';
-      const sz = isTransfer ? 96 : isRail ? 76 : 62;
-      const slot = alloc(sz, sz);
-      if (!slot) return;
-      const cx = slot.x + sz * 0.5;
-      const cy = slot.y + sz * 0.5;
-      const paper = darkMode ? '#0d1321' : '#ffffff';
-
-      ctx.save();
-      if (isTransfer) {
-        ctx.translate(slot.x, slot.y);
-        ctx.scale(sz / 32, sz / 32);
-        ctx.beginPath();
-        ctx.arc(16, 16, 15, 0, Math.PI * 2);
-        ctx.fillStyle = paper;
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(16, 16, 12.2, 0, Math.PI * 2);
-        ctx.fillStyle = paper;
-        ctx.fill();
-        ctx.lineWidth = 3.2;
-        ctx.strokeStyle = darkMode ? '#eef3ff' : '#000000';
-        ctx.stroke();
-        // Exact BJMINI.ai OCG 102 curved twin arrows (white-filled blue-stroked bodies + solid blue wings!)
-        ctx.fillStyle = paper;
-        ctx.strokeStyle = AI_TRANSFER_ARROW_COLOR;
-        ctx.lineWidth = 0.55;
-        ctx.fill(arrowBody1);
-        ctx.stroke(arrowBody1);
-        ctx.fill(arrowBody2);
-        ctx.stroke(arrowBody2);
-        ctx.fillStyle = AI_TRANSFER_ARROW_COLOR;
-        ctx.fill(arrowWing1);
-        ctx.fill(arrowWing2);
-      } else if (isRail) {
-        ctx.translate(slot.x, slot.y);
-        ctx.scale(sz / 32, sz / 32);
-        ctx.fillStyle = paper;
-        ctx.fill(railPath);
-        ctx.lineWidth = 3.2;
-        ctx.strokeStyle = lineHex;
-        ctx.stroke(railPath);
-      } else {
-        // Outer white halo + colored ring + white core matching OCG 102
-        ctx.beginPath();
-        ctx.arc(cx, cy, sz * 0.44, 0, Math.PI * 2);
-        ctx.fillStyle = paper;
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(cx, cy, sz * 0.34, 0, Math.PI * 2);
-        ctx.fillStyle = paper;
-        ctx.fill();
-        ctx.lineWidth = sz * 0.14;
-        ctx.strokeStyle = lineHex;
-        ctx.stroke();
-      }
-      ctx.restore();
-      pushQuad(st.x, st.y, slot.x, slot.y, sz, sz, true);
-    };
-
-    // 3. Exact BJMINI.ai OCG 101 soft wavy 10-lobe scalloped transfer time seal (zero spiky stars!)
-    const drawScallopedTransferSeal = (
-      mins: number,
-      fromHex: string,
-      toHex: string,
-      worldX: number,
-      worldY: number,
-    ) => {
-      const sz = 68;
-      const slot = alloc(sz, sz);
-      if (!slot) return;
-      const cx = slot.x + sz * 0.5;
-      const cy = slot.y + sz * 0.5;
-
-      ctx.save();
-      ctx.translate(slot.x, slot.y);
-      ctx.scale(sz / 32, sz / 32);
-      const grad = ctx.createLinearGradient(3, 3, 29, 29);
-      grad.addColorStop(0, fromHex);
-      grad.addColorStop(1, toHex);
-      ctx.fillStyle = grad;
-      ctx.fill(sealPath);
-      ctx.lineWidth = 1.4;
-      ctx.strokeStyle = darkMode ? '#0d1321' : '#ffffff';
-      ctx.stroke(sealPath);
-      ctx.restore();
-
-      ctx.save();
-      ctx.font = '700 26px "Barlow Semi Condensed", "DINish", sans-serif';
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(mins), cx, cy + 1);
-      ctx.restore();
-      pushQuad(worldX, worldY, slot.x, slot.y, sz, sz, true);
-    };
-
-    // 4. Crisp M3 pin pill for Origin / Destination
-    const drawEndpointPin = (label: string, bg: string, worldX: number, worldY: number) => {
-      const pw = 68;
-      const ph = 56;
-      const slot = alloc(pw, ph);
-      if (!slot) return;
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(slot.x + 4, slot.y + 4, pw - 8, ph - 8, 24);
-      ctx.fillStyle = bg;
-      ctx.fill();
-      ctx.lineWidth = 4.5;
-      ctx.strokeStyle = '#ffffff';
-      ctx.stroke();
-      ctx.font = '700 28px "Noto Sans SC", system-ui, sans-serif';
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, slot.x + pw * 0.5, slot.y + ph * 0.5 + 1);
-      ctx.restore();
-      pushQuad(worldX, worldY, slot.x, slot.y, pw, ph, false);
-    };
-
-    // Map each route station to the color of the route leg passing through it
-    const stColorMap = new Map<number, string>();
+    // Collect active virtual-transfer station pairs in this route
+    const activeVirtPairs = new Set<string>();
     for (const seg of route.segments) {
-      const col = this.lineColorMap.get(seg.lineCode);
-      const hex = darkMode ? (col?.darkHex ?? '#60a5fa') : (col?.hex ?? '#1d4ed8');
-      if (!stColorMap.has(seg.fromStationId)) stColorMap.set(seg.fromStationId, hex);
-      stColorMap.set(seg.toStationId, hex);
+      if (seg.kind === 'transfer' && seg.fromStationId !== seg.toStationId) {
+        activeVirtPairs.add(`${seg.fromStationId}|${seg.toStationId}`);
+        activeVirtPairs.add(`${seg.toStationId}|${seg.fromStationId}`);
+      }
     }
 
-    // Draw authentic .ai station circles/transfer rings on active route
+    const activeEdges = route.edgeIds;
+    for (let i = 0; i < this.trackSegCount; i++) {
+      const eid = this.segEdgeIndex[i];
+      if (eid >= 0) {
+        this.trackStateData[i] = activeEdges.has(eid) ? 1 : 0;
+      } else {
+        const pair = this.segVirtualPair[i];
+        this.trackStateData[i] =
+          pair && activeVirtPairs.has(`${pair[0]}|${pair[1]}`) ? 1 : 0;
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.trackStateVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.trackStateData);
+
+    // Base mask circles: exact original station icons along the route
+    const baseDiscs: number[] = [];
     for (const sid of route.stationIds) {
       const st = this.net.stations[sid];
       if (!st) continue;
-      drawAiStationSymbol(st, stColorMap.get(sid) ?? '#1d4ed8');
+      const spec = stationClipSpec(st);
+      baseDiscs.push(st.x, st.y, spec.radius + 0.5, spec.shape);
+    }
+    this.baseMaskCount = baseDiscs.length / 4;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.baseMaskVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(baseDiscs), gl.DYNAMIC_DRAW);
+
+    // Times mask circles: exact OCG 101 quatrefoil / 6-lobe suburban shields & transfer seals!
+    const timesDiscs: number[] = [];
+    for (const eid of activeEdges) {
+      const geom = this.edgeGeoms[eid];
+      if (!geom) continue;
+      const e = geom.edge;
+      const bx = e.badgeX ?? geom.midX;
+      const by = e.badgeY ?? geom.midY;
+      const r = e.style === 'suburban_double' ? 12.2 : 8.6;
+      timesDiscs.push(bx, by, r, 0);
     }
 
-    // Draw authentic .ai quatrefoils & scalloped transfer seals on active route
     for (const seg of route.segments) {
-      if (seg.kind === 'ride' && seg.edgeId !== undefined) {
-        const g = this.edgeGeoms[seg.edgeId];
-        if (!g) continue;
-        const mins = g.edge.displayMin || Math.max(1, Math.round(seg.durationSec / 60));
-        const col = this.lineColorMap.get(seg.lineCode);
-        drawAiQuatrefoil(
-          mins,
-          darkMode ? (col?.darkHex ?? '#60a5fa') : (col?.hex ?? '#1d4ed8'),
-          g.midX,
-          g.midY,
-        );
-      } else if (seg.kind === 'transfer') {
-        const stA = this.net.stations[seg.fromStationId];
-        const stB = this.net.stations[seg.toStationId];
-        if (!stA || !stB) continue;
-        const mx = (stA.x + stB.x) * 0.5 + (stA.id === stB.id ? 12 : 0);
-        const my = (stA.y + stB.y) * 0.5 - (stA.id === stB.id ? 12 : 0);
-        const mins = Math.max(1, Math.round(seg.durationSec / 60));
-        const c1 = this.lineColorMap.get(seg.lineCode)?.hex ?? '#2563eb';
-        const c2 = this.lineColorMap.get(seg.toLineCode ?? seg.lineCode)?.hex ?? '#d97706';
-        drawScallopedTransferSeal(mins, c1, c2, mx, my);
+      if (seg.kind !== 'transfer') continue;
+      if (!seg.isLongTransfer && !seg.isVirtualTransfer) continue;
+      const stA = this.net.stations[seg.fromStationId];
+      const stB = this.net.stations[seg.toStationId];
+      if (!stA) continue;
+
+      const rule =
+        this.transferLookup.get(
+          `${seg.fromStationId}|${seg.toStationId}|${seg.lineCode}|${seg.toLineCode ?? ''}`,
+        ) ?? this.transferLookup.get(`${seg.fromStationId}|${seg.toStationId}`);
+
+      if (rule && rule.badgeX !== undefined && rule.badgeY !== undefined) {
+        timesDiscs.push(rule.badgeX, rule.badgeY, 12.5, 0);
+      } else if (stB && seg.fromStationId !== seg.toStationId) {
+        timesDiscs.push((stA.x + stB.x) * 0.5, (stA.y + stB.y) * 0.5, 12.5, 0);
+      } else {
+        // Fallback top-right long-transfer scalloped seal position
+        timesDiscs.push(stA.x + 8.5, stA.y - 8.5, 12.5, 0);
       }
     }
 
-    const orig = this.net.stations[route.originId];
-    const dest = this.net.stations[route.destinationId];
-    // Smart pin offset: push pin opposite to first/last segment direction so it NEVER covers adjacent quatrefoils!
-    const pinOffset = (st: typeof orig, neighborId: number | undefined): [number, number] => {
-      if (neighborId === undefined) return [0, -18];
-      const nb = this.net.stations[neighborId];
-      if (!nb) return [0, -18];
-      const dx = st.x - nb.x;
-      const dy = st.y - nb.y;
-      const len = Math.hypot(dx, dy);
-      if (len < 1) return [0, -18];
-      // If route runs vertically up/down from this endpoint, offset horizontally to the left so pin never sits on the track!
-      if (Math.abs(dy) > Math.abs(dx) * 1.4) {
-        return [-17, 0];
-      }
-      return [0, -18];
-    };
-    const firstSeg = route.segments[0];
-    const lastSeg = route.segments[route.segments.length - 1];
-    const [ox, oy] = pinOffset(orig, firstSeg?.toStationId);
-    const [dxOff, dyOff] = pinOffset(dest, lastSeg?.fromStationId);
-    drawEndpointPin('起', '#16a34a', orig.x + ox, orig.y + oy);
-    drawEndpointPin('终', '#dc2626', dest.x + dxOff, dest.y + dyOff);
-
-    const gl = this.gl;
-    gl.bindTexture(gl.TEXTURE_2D, this.badgeTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.badgeCanvas);
-    gl.generateMipmap(gl.TEXTURE_2D);
-
-    this.routeBadgeCount = rows.length / 12;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.badgeVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rows), gl.DYNAMIC_DRAW);
+    this.timesMaskCount = timesDiscs.length / 4;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.timesMaskVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(timesDiscs), gl.DYNAMIC_DRAW);
   }
 
-  /** Renders crisp floating suburban train number micro-pills (S101, S201, S501, S601...) next to active suburban trains */
+  /** Renders crisp floating suburban train number micro-pills (S101, S288, S501, S601...) with 0-GC row scratch */
   private updateSuburbanBadges(labels: SuburbanTrainLabel[], darkMode: boolean): void {
-    if (labels.length === 0) {
+    const count = Math.min(labels.length, 64);
+    if (count === 0) {
       this.subBadgeCount = 0;
       this.lastSubBadgeKey = '';
       return;
@@ -839,13 +644,15 @@ export class WebGLMapRenderer {
 
     const S = 512;
     const scalePx = 5.0;
-    const key = `${darkMode ? 1 : 0}|${labels.map((l) => l.trainNo).join(',')}`;
+    let key = darkMode ? '1|' : '0|';
+    for (let i = 0; i < count; i++) key += labels[i].trainNo + ',';
     const needRepaintTex = key !== this.lastSubBadgeKey;
 
-    const rows: number[] = [];
+    const rows = this.subBadgeRowScratch;
     let cxPack = 4;
     let cyPack = 4;
     let rowH = 0;
+    let packed = 0;
 
     if (needRepaintTex) {
       this.lastSubBadgeKey = key;
@@ -853,7 +660,8 @@ export class WebGLMapRenderer {
     }
 
     const ctx = this.subBadgeCtx;
-    for (const item of labels) {
+    for (let i = 0; i < count; i++) {
+      const item = labels[i];
       const pw = 88;
       const ph = 36;
       if (cxPack + pw + 4 >= S) {
@@ -881,20 +689,21 @@ export class WebGLMapRenderer {
         ctx.restore();
       }
 
-      rows.push(
-        item.x,
-        item.y - 11.5,
-        pw / scalePx,
-        ph / scalePx,
-        cxPack / S,
-        cyPack / S,
-        (cxPack + pw) / S,
-        (cyPack + ph) / S,
-        1,
-        0.1,
-        1,
-        1,
-      );
+      const b = packed * 12;
+      rows[b] = item.x;
+      rows[b + 1] = item.y - 11.5;
+      rows[b + 2] = pw / scalePx;
+      rows[b + 3] = ph / scalePx;
+      rows[b + 4] = cxPack / S;
+      rows[b + 5] = cyPack / S;
+      rows[b + 6] = (cxPack + pw) / S;
+      rows[b + 7] = (cyPack + ph) / S;
+      rows[b + 8] = 1;
+      rows[b + 9] = 0.1;
+      rows[b + 10] = 1;
+      rows[b + 11] = 1;
+      packed++;
+
       cxPack += pw + 4;
       if (ph > rowH) rowH = ph;
     }
@@ -902,13 +711,14 @@ export class WebGLMapRenderer {
     const gl = this.gl;
     if (needRepaintTex) {
       gl.bindTexture(gl.TEXTURE_2D, this.subBadgeTex);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.subBadgeCanvas);
       gl.generateMipmap(gl.TEXTURE_2D);
     }
 
-    this.subBadgeCount = rows.length / 12;
+    this.subBadgeCount = packed;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.subBadgeVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rows), gl.DYNAMIC_DRAW);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, rows.subarray(0, packed * 12));
   }
 
   resize(cssWidth: number, cssHeight: number): void {
@@ -930,84 +740,84 @@ export class WebGLMapRenderer {
     cam: CameraSpring,
     opacity: number,
     isTimesLayer: boolean,
+    localCenterX = 0,
+    localCenterY = 0,
+    localScale = 1.0,
+    clipRadius = 0.0,
+    clipShape = 0.0,
   ): void {
     if (!layer.vao || layer.indexCount === 0 || opacity < 0.008) return;
     const gl = this.gl;
+    const u = this.uMesh;
     gl.useProgram(this.meshProg);
-    gl.uniform2f(gl.getUniformLocation(this.meshProg, 'u_worldSize'), this.net.bounds.width, this.net.bounds.height);
-    gl.uniform2f(gl.getUniformLocation(this.meshProg, 'u_viewport'), vw, vh);
-    gl.uniform2f(gl.getUniformLocation(this.meshProg, 'u_camPos'), cam.x, cam.y);
-    gl.uniform1f(gl.getUniformLocation(this.meshProg, 'u_camZoom'), cam.zoom);
-    gl.uniform1f(gl.getUniformLocation(this.meshProg, 'u_dark'), this.darkMix);
-    gl.uniform1f(gl.getUniformLocation(this.meshProg, 'u_isTimesLayer'), isTimesLayer ? 1.0 : 0.0);
-    gl.uniform1f(gl.getUniformLocation(this.meshProg, 'u_opacity'), opacity);
+    gl.uniform2f(u.worldSize, this.net.bounds.width, this.net.bounds.height);
+    gl.uniform2f(u.viewport, vw, vh);
+    gl.uniform2f(u.camPos, cam.x, cam.y);
+    gl.uniform1f(u.camZoom, cam.zoom);
+    gl.uniform1f(u.dark, this.darkMix);
+    gl.uniform1f(u.isTimesLayer, isTimesLayer ? 1.0 : 0.0);
+    gl.uniform2f(u.localCenter, localCenterX, localCenterY);
+    gl.uniform1f(u.localScale, localScale);
+    gl.uniform1f(u.opacity, opacity);
+    gl.uniform1f(u.clipRadius, clipRadius);
+    gl.uniform1f(u.clipShape, clipShape);
     gl.bindVertexArray(layer.vao);
     gl.drawElements(gl.TRIANGLES, layer.indexCount, gl.UNSIGNED_INT, 0);
   }
 
-  render(cam: CameraSpring, params: RenderFrameParams): void {
+  /** Renders one frame and returns true if any visual transition/spring/pulse still needs another frame. */
+  render(cam: CameraSpring, params: RenderFrameParams): boolean {
     const gl = this.gl;
     const dt = Math.min(0.05, Math.max(0.001, params.dt));
+    let animating = false;
 
-    this.darkMix += ((params.darkMode ? 1 : 0) - this.darkMix) * Math.min(1, dt * 11);
-    this.gridMix += ((params.showGrid ? 1 : 0) - this.gridMix) * Math.min(1, dt * 12);
+    const stepMix = (cur: number, target: number, rate: number): number => {
+      const diff = target - cur;
+      if (Math.abs(diff) < 0.002) return target;
+      animating = true;
+      return cur + diff * Math.min(1, dt * rate);
+    };
+
+    this.darkMix = stepMix(this.darkMix, params.darkMode ? 1 : 0, 12);
+    this.gridMix = stepMix(this.gridMix, params.showGrid ? 1 : 0, 12);
     const intvTarget = params.showIntervalTimes && !params.activeRoute ? 1 : 0;
-    this.intervalMix += (intvTarget - this.intervalMix) * Math.min(1, dt * 13);
-    this.trainsMix += ((params.showLiveTrains ? 1 : 0) - this.trainsMix) * Math.min(1, dt * 13);
-    this.routeDimMix += ((params.activeRoute ? 1 : 0) - this.routeDimMix) * Math.min(1, dt * 12);
+    this.intervalMix = stepMix(this.intervalMix, intvTarget, 13);
+    this.trainsMix = stepMix(this.trainsMix, params.showLiveTrains ? 1 : 0, 13);
+    this.routeDimMix = stepMix(this.routeDimMix, params.activeRoute ? 1 : 0, 12);
 
+    // M3 Expressive in-place vector pop spring for the clicked station (only 1 scalar spring!)
     if (params.selectedStationId !== this.lastSelectedStation) {
       this.lastSelectedStation = params.selectedStationId;
       if (params.selectedStationId !== null) {
-        this.stationSpringVel[params.selectedStationId] = 12.5;
+        this.poppedStationId = params.selectedStationId;
+        this.popScale = 1.0;
+        this.popVel = 8.8;
         this.pulseStartTime = params.timeSec;
+        animating = true;
       }
     }
 
-    const routeKey = params.activeRoute?.id ?? '';
-    if (routeKey !== this.lastTrackStateKey) {
-      this.lastTrackStateKey = routeKey;
-      const activeEdges = params.activeRoute?.edgeIds ?? null;
-      for (let i = 0; i < this.trackSegCount; i++) {
-        this.trackStateData[i] = activeEdges && activeEdges.has(this.segEdgeIndex[i]) ? 1 : 0;
+    if (this.poppedStationId !== null) {
+      const targetPop = params.selectedStationId === this.poppedStationId ? 1.26 : 1.0;
+      const acc = (targetPop - this.popScale) * 380 - this.popVel * 22;
+      this.popVel += acc * dt;
+      this.popScale = Math.max(1.0, this.popScale + this.popVel * dt);
+      if (Math.abs(targetPop - this.popScale) > 0.002 || Math.abs(this.popVel) > 0.02) {
+        animating = true;
+      } else {
+        this.popScale = targetPop;
+        this.popVel = 0;
+        if (targetPop === 1.0) this.poppedStationId = null;
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.trackStateVbo);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.trackStateData);
     }
 
-    const stCount = this.net.stations.length;
     const pulseAge = params.timeSec - this.pulseStartTime;
-    const pulsePhase = pulseAge >= 0 ? (pulseAge * 0.72) % 1.0 : -1;
-    let hasVisibleStationOverlay = false;
-
-    for (let i = 0; i < stCount; i++) {
-      const isSelected = params.selectedStationId === i;
-      const isEnd = params.originStationId === i || params.destinationStationId === i;
-
-      const targetScale = isSelected ? 1.38 : isEnd ? 1.24 : 1.0;
-      const curS = this.stationSpringScale[i];
-      const curV = this.stationSpringVel[i];
-      const acc = (targetScale - curS) * 440 - curV * 26;
-      const nextV = curV + acc * dt;
-      const nextS = curS + nextV * dt;
-      this.stationSpringScale[i] = nextS;
-      this.stationSpringVel[i] = nextV;
-
-      // Only draw M3 spring pop / ripple on the selected station (never paint fake circles over authentic .ai route stations!)
-      const showOverlay = isSelected;
-      if (showOverlay) hasVisibleStationOverlay = true;
-
-      const b = i * 3;
-      this.stationDynData[b] = nextS;
-      this.stationDynData[b + 1] = showOverlay ? 1.0 : 0.0;
-      this.stationDynData[b + 2] = isSelected ? pulsePhase : -1;
-    }
-    if (hasVisibleStationOverlay) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.stationDynVbo);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.stationDynData);
+    if (params.selectedStationId !== null) {
+      // Keep the M3 station-theme sonar ripple gently breathing while a station is selected
+      animating = true;
     }
 
-    this.updateRouteBadges(params.activeRoute, params.darkMode);
+    this.syncRouteStencils(params.activeRoute);
     if (this.trainsMix > 0.01) {
       this.updateSuburbanBadges(params.suburbanLabels, params.darkMode);
     } else {
@@ -1019,17 +829,16 @@ export class WebGLMapRenderer {
 
     // DC 1: World-Space Moving & Scaling Exact OCG 95 田字格 Grid
     gl.useProgram(this.gridProg);
-    gl.uniform2f(gl.getUniformLocation(this.gridProg, 'u_viewport'), vw, vh);
-    gl.uniform2f(gl.getUniformLocation(this.gridProg, 'u_camPos'), cam.x, cam.y);
-    gl.uniform1f(gl.getUniformLocation(this.gridProg, 'u_camZoom'), cam.zoom);
-    gl.uniform1f(gl.getUniformLocation(this.gridProg, 'u_dark'), this.darkMix);
-    gl.uniform1f(gl.getUniformLocation(this.gridProg, 'u_showGrid'), this.gridMix);
+    gl.uniform2f(this.uGrid.viewport, vw, vh);
+    gl.uniform2f(this.uGrid.camPos, cam.x, cam.y);
+    gl.uniform1f(this.uGrid.camZoom, cam.zoom);
+    gl.uniform1f(this.uGrid.dark, this.darkMix);
+    gl.uniform1f(this.uGrid.showGrid, this.gridMix);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    // DC 2: Pre-Triangulated Vector Base Map (softly dimmed to 0.30 when route active so ALL original .ai
-    // station names remain cleanly intact without stencil-cutting crossing tracks or English labels!)
-    const baseOpacity = 1.0 - this.routeDimMix * 0.70;
+    // DC 2: Pre-Triangulated Vector Base Map (dimmed softly when route active for clean spatial context)
+    const baseOpacity = 1.0 - this.routeDimMix * 0.74;
     this.drawBmgMesh(this.baseMesh, vw, vh, cam, baseOpacity, false);
 
     // DC 3: Independent Pre-Triangulated 快捷时间 + 快车标注 Layer (OCG 101 + 105)
@@ -1037,33 +846,105 @@ export class WebGLMapRenderer {
       this.drawBmgMesh(this.timesMesh, vw, vh, cam, this.intervalMix * baseOpacity, true);
     }
 
-    // DC 4: Clean 2-Pass Authentic BJMINI.ai Active Route Ribbon (exact OCG 98 track geometry & width!)
-    if (params.activeRoute && params.activeRoute.edgeIds.size > 0) {
-      gl.useProgram(this.trackProg);
-      gl.uniform2f(gl.getUniformLocation(this.trackProg, 'u_viewport'), vw, vh);
-      gl.uniform2f(gl.getUniformLocation(this.trackProg, 'u_camPos'), cam.x, cam.y);
-      gl.uniform1f(gl.getUniformLocation(this.trackProg, 'u_camZoom'), cam.zoom);
-      gl.uniform1f(gl.getUniformLocation(this.trackProg, 'u_dark'), this.darkMix);
-      gl.uniform1f(gl.getUniformLocation(this.trackProg, 'u_time'), params.timeSec);
-      gl.uniform1f(gl.getUniformLocation(this.trackProg, 'u_maskExpand'), 0.0);
-      const uPass = gl.getUniformLocation(this.trackProg, 'u_pass');
-      gl.bindVertexArray(this.trackVao);
+    // DC 4: Direct Background Element Highlight for Active Route (2-Bit GPU Stencil, ZERO redrawn lines/badges!)
+    if (params.activeRoute && this.routeDimMix > 0.01 && (this.baseMaskCount > 0 || this.timesMaskCount > 0)) {
+      gl.clearStencil(0);
+      gl.stencilMask(0xff);
+      gl.clear(gl.STENCIL_BUFFER_BIT);
+      gl.enable(gl.STENCIL_TEST);
 
-      gl.uniform1f(uPass, 0.0);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.trackSegCount);
-      gl.uniform1f(uPass, 1.0);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.trackSegCount);
+      // --- Pass A (Bit 0x01): Highlight exact original .ai tracks, virtual walk links & station symbols ---
+      gl.colorMask(false, false, false, false);
+      gl.stencilMask(0x01);
+      gl.stencilFunc(gl.ALWAYS, 0x01, 0x01);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+
+      if (this.trackSegCount > 0) {
+        gl.useProgram(this.stencilTrackProg);
+        gl.uniform2f(this.uStencilTrack.viewport, vw, vh);
+        gl.uniform2f(this.uStencilTrack.camPos, cam.x, cam.y);
+        gl.uniform1f(this.uStencilTrack.camZoom, cam.zoom);
+        gl.bindVertexArray(this.trackVao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.trackSegCount);
+      }
+
+      if (this.baseMaskCount > 0) {
+        gl.useProgram(this.stencilCircleProg);
+        gl.uniform2f(this.uStencilCircle.viewport, vw, vh);
+        gl.uniform2f(this.uStencilCircle.camPos, cam.x, cam.y);
+        gl.uniform1f(this.uStencilCircle.camZoom, cam.zoom);
+        gl.bindVertexArray(this.baseMaskVao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.baseMaskCount);
+      }
+
+      gl.colorMask(true, true, true, true);
+      gl.stencilMask(0x00);
+      gl.stencilFunc(gl.EQUAL, 0x01, 0x01);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+      this.drawBmgMesh(this.baseMesh, vw, vh, cam, 1.0, false);
+
+      // --- Pass B (Bit 0x02): Highlight exact original .ai quatrefoils, 6-lobe shields & transfer seals ---
+      if (this.timesMaskCount > 0) {
+        gl.colorMask(false, false, false, false);
+        gl.stencilMask(0x02);
+        gl.stencilFunc(gl.ALWAYS, 0x02, 0x02);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+
+        gl.useProgram(this.stencilCircleProg);
+        gl.uniform2f(this.uStencilCircle.viewport, vw, vh);
+        gl.uniform2f(this.uStencilCircle.camPos, cam.x, cam.y);
+        gl.uniform1f(this.uStencilCircle.camZoom, cam.zoom);
+        gl.bindVertexArray(this.timesMaskVao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.timesMaskCount);
+
+        gl.colorMask(true, true, true, true);
+        gl.stencilMask(0x00);
+        gl.stencilFunc(gl.EQUAL, 0x02, 0x02);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+        this.drawBmgMesh(this.timesMesh, vw, vh, cam, 1.0, true);
+      }
+
+      gl.stencilMask(0xff);
+      gl.disable(gl.STENCIL_TEST);
     }
 
-    // DC 5: M3 Station Click Pop & Ripple Pulse
-    if (hasVisibleStationOverlay) {
-      gl.useProgram(this.stationProg);
-      gl.uniform2f(gl.getUniformLocation(this.stationProg, 'u_viewport'), vw, vh);
-      gl.uniform2f(gl.getUniformLocation(this.stationProg, 'u_camPos'), cam.x, cam.y);
-      gl.uniform1f(gl.getUniformLocation(this.stationProg, 'u_camZoom'), cam.zoom);
-      gl.uniform1f(gl.getUniformLocation(this.stationProg, 'u_dark'), this.darkMix);
-      gl.bindVertexArray(this.stationVao);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, stCount);
+    // DC 5: Clicked Station M3 Expanding Sonar Pulse + Real Original Vector Scale-Up (no fake circle!)
+    if (this.poppedStationId !== null && this.popScale > 1.004) {
+      const st = this.net.stations[this.poppedStationId];
+      if (st) {
+        const spec = stationClipSpec(st);
+        const col = this.lineColorMap.get(st.lines[0] ?? 'M1');
+        const rgb = col ? (params.darkMode ? col.dark : col.light) : [0.18, 0.44, 0.92];
+
+        if (params.selectedStationId === this.poppedStationId) {
+          gl.useProgram(this.pulseProg);
+          gl.uniform2f(this.uPulse.viewport, vw, vh);
+          gl.uniform2f(this.uPulse.camPos, cam.x, cam.y);
+          gl.uniform1f(this.uPulse.camZoom, cam.zoom);
+          gl.uniform2f(this.uPulse.center, st.x, st.y);
+          gl.uniform1f(this.uPulse.radius, spec.radius * this.popScale);
+          gl.uniform1f(this.uPulse.pulseAge, Math.max(0, pulseAge));
+          gl.uniform1f(this.uPulse.dark, this.darkMix);
+          gl.uniform3f(this.uPulse.color, rgb[0], rgb[1], rgb[2]);
+          gl.bindVertexArray(this.quadVao);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+
+        // Scale the ACTUAL original BJMINI.ai station vector in-place (6-lobe flower / twin arrows / normal ring!)
+        this.drawBmgMesh(
+          this.baseMesh,
+          vw,
+          vh,
+          cam,
+          1.0,
+          false,
+          st.x,
+          st.y,
+          this.popScale,
+          spec.radius * this.popScale,
+          spec.shape,
+        );
+      }
     }
 
     // DC 6: 0-GC Instanced SDF Live Trains
@@ -1086,42 +967,32 @@ export class WebGLMapRenderer {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, dst.subarray(0, tc * TRAIN_STRIDE));
 
       gl.useProgram(this.trainProg);
-      gl.uniform2f(gl.getUniformLocation(this.trainProg, 'u_viewport'), vw, vh);
-      gl.uniform2f(gl.getUniformLocation(this.trainProg, 'u_camPos'), cam.x, cam.y);
-      gl.uniform1f(gl.getUniformLocation(this.trainProg, 'u_camZoom'), cam.zoom);
-      gl.uniform1f(gl.getUniformLocation(this.trainProg, 'u_alpha'), this.trainsMix);
-      gl.uniform1f(gl.getUniformLocation(this.trainProg, 'u_time'), params.timeSec);
-      gl.uniform1f(gl.getUniformLocation(this.trainProg, 'u_dark'), this.darkMix);
+      gl.uniform2f(this.uTrain.viewport, vw, vh);
+      gl.uniform2f(this.uTrain.camPos, cam.x, cam.y);
+      gl.uniform1f(this.uTrain.camZoom, cam.zoom);
+      gl.uniform1f(this.uTrain.alpha, this.trainsMix);
+      gl.uniform1f(this.uTrain.time, params.timeSec);
+      gl.uniform1f(this.uTrain.dark, this.darkMix);
       gl.bindVertexArray(this.trainVao);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, tc);
-    }
 
-    // DC 7: Minimal Endpoint Pins + Live Suburban Train Number Micro-Pills (S101, S201, S501...)
-    if (this.routeBadgeCount > 0 || this.subBadgeCount > 0) {
-      gl.useProgram(this.atlasProg);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.uniform1i(gl.getUniformLocation(this.atlasProg, 'u_atlas'), 0);
-      gl.uniform2f(gl.getUniformLocation(this.atlasProg, 'u_viewport'), vw, vh);
-      gl.uniform2f(gl.getUniformLocation(this.atlasProg, 'u_camPos'), cam.x, cam.y);
-      gl.uniform1f(gl.getUniformLocation(this.atlasProg, 'u_camZoom'), cam.zoom);
-      gl.uniform1f(gl.getUniformLocation(this.atlasProg, 'u_fontScale'), params.fontScale);
-
-      if (this.routeBadgeCount > 0) {
-        gl.bindTexture(gl.TEXTURE_2D, this.badgeTex);
-        gl.uniform1f(gl.getUniformLocation(this.atlasProg, 'u_layerAlpha'), 1.0);
-        gl.bindVertexArray(this.badgeVao);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.routeBadgeCount);
-      }
-
-      if (this.subBadgeCount > 0 && this.trainsMix > 0.01) {
+      if (this.subBadgeCount > 0) {
+        gl.useProgram(this.atlasProg);
+        gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.subBadgeTex);
-        gl.uniform1f(gl.getUniformLocation(this.atlasProg, 'u_layerAlpha'), this.trainsMix);
+        gl.uniform1i(this.uAtlas.atlas, 0);
+        gl.uniform2f(this.uAtlas.viewport, vw, vh);
+        gl.uniform2f(this.uAtlas.camPos, cam.x, cam.y);
+        gl.uniform1f(this.uAtlas.camZoom, cam.zoom);
+        gl.uniform1f(this.uAtlas.fontScale, params.fontScale);
+        gl.uniform1f(this.uAtlas.layerAlpha, this.trainsMix);
         gl.bindVertexArray(this.subBadgeVao);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.subBadgeCount);
       }
     }
 
     gl.bindVertexArray(null);
+    return animating;
   }
 
   destroy(): void {
@@ -1132,12 +1003,12 @@ export class WebGLMapRenderer {
       if (m.vbo) gl.deleteBuffer(m.vbo);
       if (m.ebo) gl.deleteBuffer(m.ebo);
     }
-    gl.deleteTexture(this.badgeTex);
     gl.deleteTexture(this.subBadgeTex);
     gl.deleteProgram(this.gridProg);
     gl.deleteProgram(this.meshProg);
-    gl.deleteProgram(this.trackProg);
-    gl.deleteProgram(this.stationProg);
+    gl.deleteProgram(this.stencilTrackProg);
+    gl.deleteProgram(this.stencilCircleProg);
+    gl.deleteProgram(this.pulseProg);
     gl.deleteProgram(this.trainProg);
     gl.deleteProgram(this.atlasProg);
   }

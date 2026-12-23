@@ -70,6 +70,31 @@ export class CameraSpring {
     }
   }
 
+  /**
+   * Critically-damped smooth camera follow for tracking moving trains (zero spring overshoot/wobble at 1x–120x!).
+   */
+  follow(worldX: number, worldY: number, padding: ViewportPadding, dt: number): boolean {
+    const clampedDt = Math.min(0.05, Math.max(0.001, dt));
+    const offsetScreenX = (padding.left - padding.right) * 0.5;
+    const offsetScreenY = (padding.top - padding.bottom) * 0.5;
+    const tx = worldX - offsetScreenX / this.zoom;
+    const ty = worldY - offsetScreenY / this.zoom;
+    const alpha = 1 - Math.exp(-16 * clampedDt);
+    const dx = tx - this.x;
+    const dy = ty - this.y;
+    this.x += dx * alpha;
+    this.y += dy * alpha;
+    this.clampPosition();
+    this.targetX = this.x;
+    this.targetY = this.y;
+    this.vx = 0;
+    this.vy = 0;
+    this.panVx = 0;
+    this.panVy = 0;
+    this.flyActive = false;
+    return Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05;
+  }
+
   flyTo(worldX: number, worldY: number, zoom: number, padding: ViewportPadding): void {
     const z = Math.max(this.minZoom, Math.min(this.maxZoom, zoom));
     const offsetScreenX = (padding.left - padding.right) * 0.5;
