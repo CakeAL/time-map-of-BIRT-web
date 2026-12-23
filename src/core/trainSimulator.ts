@@ -14,13 +14,33 @@ export const TRAIN_FLAG_STOPPED = 2;
 export const TRAIN_FLAG_HIGHLIGHT = 4;
 export const TRAIN_FLAG_EXPRESS = 8;
 
+export interface TrainStopScheduleItem {
+  stationId: number;
+  arrivalSec: number;
+  isSkipped: boolean;
+  layoverMin: number;
+  segMinFromPrev: number;
+  passed: boolean;
+}
+
+export interface SuburbanTrainLabel {
+  tripIndex: number;
+  trainNo: string;
+  x: number;
+  y: number;
+  colorHex: string;
+  darkColorHex: string;
+}
+
 export interface ActiveTrainInfo {
   tripIndex: number;
   lineCode: string;
   direction: string;
   planName: string;
+  trainNo?: string;
   isShortTurn: boolean;
   isExpress: boolean;
+  isLoop: boolean;
   terminusStationId: number;
   fromStationId: number;
   toStationId: number;
@@ -28,6 +48,21 @@ export interface ActiveTrainInfo {
   y: number;
   isStopped: boolean;
   nextArrivalSec: number;
+  /** True when approaching or passing a station that this express train does NOT stop at (越行) */
+  isPassingSkipped: boolean;
+  passingStationId?: number;
+  /** Next actual stopping station (always non-skipped!) */
+  nextStoppingStationId: number;
+  nextStoppingArrivalSec: number;
+  /** When currently dwelling at a scheduled layover/overtaking station (e.g. 常营 2 min) */
+  layoverStationId?: number;
+  layoverMinutes?: number;
+  /** Count of remaining non-skipped stops (including terminus) */
+  remainingStopsCount: number;
+  etaTerminusSec: number;
+  currentStopIndex: number;
+  segmentProgress: number;
+  stops: TrainStopScheduleItem[];
 }
 
 function hexToRgb01(hex: string): [number, number, number] {
@@ -47,12 +82,14 @@ function easeInOutCubic(t: number): number {
 export class TrainSimulator {
   readonly buffer = new Float32Array(MAX_RENDER_TRAINS * TRAIN_STRIDE);
   readonly activeTripIds = new Int32Array(MAX_RENDER_TRAINS);
+  readonly activeSuburbanLabels: SuburbanTrainLabel[] = [];
   activeCount = 0;
 
   private readonly stationX: Float32Array;
   private readonly stationY: Float32Array;
   private readonly lineLightRgb = new Map<string, [number, number, number]>();
   private readonly lineDarkRgb = new Map<string, [number, number, number]>();
+  private readonly lineHexMap = new Map<string, { light: string; dark: string }>();
   private readonly edgeLookup: Map<string, { geom: EdgeRuntimeGeom; reversed: boolean }>;
 
   // Scratch output to avoid heap allocation during sampleEdge
@@ -74,6 +111,7 @@ export class TrainSimulator {
     for (const line of net.lines) {
       this.lineLightRgb.set(line.code, hexToRgb01(line.color));
       this.lineDarkRgb.set(line.code, hexToRgb01(line.darkColor));
+      this.lineHexMap.set(line.code, { light: line.color, dark: line.darkColor });
     }
   }
 
@@ -149,6 +187,7 @@ export class TrainSimulator {
     const rgbMap = darkMode ? this.lineDarkRgb : this.lineLightRgb;
 
     let count = 0;
+    this.activeSuburbanLabels.length = 0;
     const dwellHalfSec = 10; // Train visibly sits at station around exact timetable timestamp
 
     // Evaluate both current day clockSec and post-midnight wrap (clockSec + 86400 when < 03:00)
@@ -254,6 +293,17 @@ export class TrainSimulator {
         buf[base + 7] = isHighlighted ? 1.55 : pat.lineCode.startsWith('SR_') ? 1.18 : 1.0;
 
         ids[count] = i;
+        if (pat.trainNo) {
+          const hx = this.lineHexMap.get(pat.lineCode);
+          this.activeSuburbanLabels.push({
+            tripIndex: i,
+            trainNo: pat.trainNo,
+            x: this.outX,
+            y: this.outY,
+            colorHex: hx?.light ?? '#3B3B82',
+            darkColorHex: hx?.dark ?? '#6D6DC4',
+          });
+        }
         count++;
       }
     }
@@ -280,7 +330,7 @@ export class TrainSimulator {
     return bestTrip;
   }
 
-  /** Inspect detailed live state of a specific trip (used for Follow-Train HUD & inspection) */
+  /** Inspect detailed live state of a specific trip (used for Follow-Train HUD & horizontal timeline axis) */
   getTripDetail(tt: TimetableDataset, tripIndex: number, clockSec: number): ActiveTrainInfo | null {
     if (tripIndex < 0 || tripIndex >= tt.tripCount) return null;
     const startSec = tt.tripStartSec[tripIndex];
@@ -302,23 +352,115 @@ export class TrainSimulator {
     }
     const t0 = tt.stopRelSec[off + sLo];
     const t1 = tt.stopRelSec[off + sHi];
-    const u = t1 > t0 ? Math.max(0, Math.min(1, (relNow - t0) / (t1 - t0))) : 0;
-    this.sampleSegment(pat.lineCode, stIds[sLo], stIds[sHi], easeInOutCubic(u));
+    const segDur = Math.max(1, t1 - t0);
+    const skipSet = pat.skipStationIds ? new Set(pat.skipStationIds) : null;
+    const skipFrom = skipSet?.has(stIds[sLo]) ?? false;
+    const skipTo = skipSet?.has(stIds[sHi]) ?? false;
+
+    const dwellFrom = skipFrom ? 0 : Math.min(10, segDur * 0.11);
+    const extraToMin = pat.stoppingTimes?.[stIds[sHi]] ?? 0;
+    const dwellTo = skipTo
+      ? 0
+      : extraToMin > 0
+        ? Math.min(extraToMin * 60, segDur * 0.72)
+        : Math.min(10, segDur * 0.11);
+
+    let isStopped = false;
+    let u = 0;
+    let layoverStationId: number | undefined;
+    let layoverMinutes: number | undefined;
+    if (dwellFrom > 0 && relNow - t0 <= dwellFrom) {
+      isStopped = true;
+      u = 0;
+      const fromExtra = pat.stoppingTimes?.[stIds[sLo]] ?? 0;
+      if (fromExtra > 0) {
+        layoverStationId = stIds[sLo];
+        layoverMinutes = fromExtra;
+      }
+      this.sampleSegment(pat.lineCode, stIds[sLo], stIds[sHi], 0);
+    } else if (dwellTo > 0 && t1 - relNow <= dwellTo) {
+      isStopped = true;
+      u = 1;
+      if (extraToMin > 0) {
+        layoverStationId = stIds[sHi];
+        layoverMinutes = extraToMin;
+      }
+      this.sampleSegment(pat.lineCode, stIds[sLo], stIds[sHi], 1);
+    } else {
+      u = Math.max(0, Math.min(1, (relNow - (t0 + dwellFrom)) / Math.max(1, segDur - dwellFrom - dwellTo)));
+      const smoothU = skipFrom && skipTo ? u : easeInOutCubic(u);
+      this.sampleSegment(pat.lineCode, stIds[sLo], stIds[sHi], smoothU);
+    }
+
+    // Determine if currently passing/approaching a skipped express station (越行!)
+    let isPassingSkipped = false;
+    let passingStationId: number | undefined;
+    if (skipTo && u >= 0.25) {
+      isPassingSkipped = true;
+      passingStationId = stIds[sHi];
+    } else if (skipFrom && u < 0.35) {
+      isPassingSkipped = true;
+      passingStationId = stIds[sLo];
+    } else if (skipTo) {
+      isPassingSkipped = true;
+      passingStationId = stIds[sHi];
+    }
+
+    // Find next actual stopping station (not skipped!)
+    let nextStopIdx = sHi;
+    while (nextStopIdx < stIds.length - 1 && (skipSet?.has(stIds[nextStopIdx]) ?? false)) {
+      nextStopIdx++;
+    }
+    const nextStoppingStationId = stIds[nextStopIdx];
+    const nextStoppingArrivalSec = startSec + tt.stopRelSec[off + nextStopIdx];
+
+    // Build full stop list for horizontal M3 / .ai tracking timeline
+    const stops: TrainStopScheduleItem[] = [];
+    let remainingStopsCount = 0;
+    for (let k = 0; k < stIds.length; k++) {
+      const sid = stIds[k];
+      const relK = tt.stopRelSec[off + k];
+      const prevRel = k > 0 ? tt.stopRelSec[off + k - 1] : relK;
+      const skipped = skipSet?.has(sid) ?? false;
+      const passed = k < sLo || (k === sLo && !isStopped) || (k === sHi && isStopped && u >= 0.99);
+      if (!passed && !skipped) remainingStopsCount++;
+      stops.push({
+        stationId: sid,
+        arrivalSec: startSec + relK,
+        isSkipped: skipped,
+        layoverMin: pat.stoppingTimes?.[sid] ?? 0,
+        segMinFromPrev: k > 0 ? Math.max(1, Math.round((relK - prevRel) / 60)) : 0,
+        passed,
+      });
+    }
 
     return {
       tripIndex,
       lineCode: pat.lineCode,
       direction: pat.direction,
       planName: pat.planName,
+      trainNo: pat.trainNo,
       isShortTurn: pat.isShortTurn,
       isExpress: pat.isExpress,
+      isLoop: pat.isLoop,
       terminusStationId: pat.terminusStationId,
       fromStationId: stIds[sLo],
       toStationId: stIds[sHi],
       x: this.outX,
       y: this.outY,
-      isStopped: u < 0.08 || u > 0.92,
+      isStopped,
       nextArrivalSec: startSec + t1,
+      isPassingSkipped,
+      passingStationId,
+      nextStoppingStationId,
+      nextStoppingArrivalSec,
+      layoverStationId,
+      layoverMinutes,
+      remainingStopsCount,
+      etaTerminusSec: endSec,
+      currentStopIndex: sLo,
+      segmentProgress: u,
+      stops,
     };
   }
 }

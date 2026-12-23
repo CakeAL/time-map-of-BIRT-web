@@ -56,6 +56,8 @@ export class AppStateStore {
   // === Top-layer UI Panels ===
   activeMobileTab = $state<MobileTab>('map');
   showRoutePanel = $state(typeof window !== 'undefined' ? window.innerWidth >= 768 : true);
+  showLinesModal = $state(false);
+  explorerLineCode = $state<string | null>(null);
   showTimetableModal = $state(false);
   timetableStationId = $state<number | null>(null);
   showLayerDrawer = $state(false);
@@ -126,9 +128,18 @@ export class AppStateStore {
     this.activeRouteIndex = 0;
   }
 
+  openLineExplorer(lineCode?: string): void {
+    this.explorerLineCode = lineCode ?? null;
+    this.showLinesModal = true;
+    this.showTimetableModal = false;
+    this.showLegendDialog = false;
+    this.activeMobileTab = 'lines';
+  }
+
   openStationTimetable(stationId: number): void {
     this.timetableStationId = stationId;
     this.showTimetableModal = true;
+    this.showLinesModal = false;
     this.activeMobileTab = 'timetable';
   }
 

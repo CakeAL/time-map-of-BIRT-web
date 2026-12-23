@@ -21,10 +21,11 @@
   import Icon from './ui/Icon.svelte';
   import LayerDrawer from './ui/LayerDrawer.svelte';
   import LegendInfoDialog from './ui/LegendInfoDialog.svelte';
+  import LineExplorerModal from './ui/LineExplorerModal.svelte';
   import SearchRoutePanel from './ui/SearchRoutePanel.svelte';
   import StationCard from './ui/StationCard.svelte';
   import StationTimetableModal from './ui/StationTimetableModal.svelte';
-  import { formatClockHM } from './ui/formatters';
+  import TrainTrackerPill from './ui/TrainTrackerPill.svelte';
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let network = $state<NetworkData | null>(null);
@@ -174,10 +175,6 @@
     appState.trackedTripIndex = null;
     if (camera) camera.fitWorld(getSafePadding(true), false);
   }
-
-  const trackedLine = $derived(
-    trackedTrainInfo ? (lineMap.get(trackedTrainInfo.lineCode) ?? null) : null,
-  );
 
   function handleOpenTimetable(stationId?: number, lineCode?: string) {
     if (!network) return;
@@ -455,6 +452,7 @@
             activeRoute: appState.activeRoute,
             trainBuffer: simulator!.buffer,
             trainCount: tCount,
+            suburbanLabels: simulator!.activeSuburbanLabels,
           });
 
           rafId = requestAnimationFrame(tick);
@@ -521,26 +519,19 @@
     </button>
   </div>
 
-  <!-- Live Tracked Train HUD -->
+  <!-- Live Tracked Train M3 Pill with Express Pass-Through & Horizontal Timeline Axis -->
   {#if trackedTrainInfo && network}
-    <div class="tracked-hud">
-      <span
-        class="hud-line"
-        style:background={appState.darkMode ? (trackedLine?.darkColor ?? '#3b82f6') : (trackedLine?.color ?? '#1d4ed8')}
-      >
-        {trackedLine?.name ?? trackedTrainInfo.lineCode}
-      </span>
-      <div class="hud-info">
-        <strong>
-          {trackedTrainInfo.isShortTurn ? '区间车' : '全程车'} · 往 {network.stations[trackedTrainInfo.terminusStationId]?.name}
-        </strong>
-        <span class="tabular-nums">
-          {trackedTrainInfo.isStopped ? '停靠' : '驶向'} {network.stations[trackedTrainInfo.toStationId]?.name}
-          （{formatClockHM(trackedTrainInfo.nextArrivalSec)}）
-        </span>
-      </div>
-      <button class="hud-close" onclick={() => (appState.trackedTripIndex = null)}>取消追踪</button>
-    </div>
+    <TrainTrackerPill
+      info={trackedTrainInfo}
+      net={network}
+      {lineMap}
+      clockSec={appState.clockSec}
+      onFocusStation={(id) => {
+        appState.trackedTripIndex = null;
+        focusStation(id);
+      }}
+      onClose={() => (appState.trackedTripIndex = null)}
+    />
   {/if}
 
   {#if loadError}
@@ -568,6 +559,13 @@
     />
 
     <LayerDrawer />
+
+    <LineExplorerModal
+      net={network}
+      {lineMap}
+      onJumpToStation={(id) => focusStation(id, 1.85)}
+      onOpenTimetable={(id, lc) => handleOpenTimetable(id, lc)}
+    />
 
     <StationTimetableModal
       net={network}
@@ -624,67 +622,6 @@
 
   .mobile-top-bar {
     display: none;
-  }
-
-  .tracked-hud {
-    position: fixed;
-    top: 16px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 41;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 12px;
-    border-radius: 999px;
-    background: rgba(11, 23, 59, 0.94);
-    color: #fff;
-    border: 1px solid rgba(164, 189, 255, 0.28);
-    box-shadow: 0 10px 26px rgba(5, 10, 28, 0.34);
-    backdrop-filter: blur(12px);
-    animation: hudDrop 220ms var(--m3-easing-emphasized-decel);
-  }
-
-  @keyframes hudDrop {
-    from {
-      opacity: 0;
-      transform: translate(-50%, -10px) scale(0.95);
-    }
-    to {
-      opacity: 1;
-      transform: translate(-50%, 0) scale(1);
-    }
-  }
-
-  .hud-line {
-    padding: 4px 9px;
-    border-radius: 999px;
-    font-size: 11.5px;
-    font-weight: 700;
-    color: #fff;
-  }
-
-  .hud-info {
-    display: flex;
-    flex-direction: column;
-    font-size: 12px;
-    line-height: 1.25;
-  }
-
-  .hud-info span {
-    font-size: 11px;
-    color: #b7ceff;
-  }
-
-  .hud-close {
-    border: 0;
-    border-radius: 999px;
-    padding: 5px 10px;
-    background: rgba(255, 255, 255, 0.16);
-    color: #fff;
-    font-size: 11.5px;
-    font-weight: 600;
-    cursor: pointer;
   }
 
   .error-banner {
@@ -765,11 +702,6 @@
     .m-icon-btn {
       width: 46px;
       padding: 0;
-    }
-
-    .tracked-hud {
-      top: 62px;
-      max-width: calc(100vw - 20px);
     }
   }
 </style>

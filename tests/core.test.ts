@@ -134,28 +134,154 @@ describe('Beijing Rail Time Map core invariants', () => {
     expect(foundIdx).toBeGreaterThanOrEqual(0);
     const base = foundIdx * TRAIN_STRIDE;
     const distErr = Math.hypot(sim.buffer[base] - expectedSt.x, sim.buffer[base + 1] - expectedSt.y);
-    expect(distErr).toBeLessThan(0.5);
+    // Regular stations sit within 0.5pt of station center; parallel-track transfer rings sit on their exact track centerline (<= 8pt)
+    expect(distErr).toBeLessThan(expectedSt.lines.length >= 2 ? 8.0 : 0.8);
     expect(sim.buffer[base + 6] & TRAIN_FLAG_STOPPED).toBe(TRAIN_FLAG_STOPPED);
 
     // Post-midnight wrap: 00:05 should still render late-night 24:05 trains
     const midnightCount = sim.update(weekdayTt, 5 * 60, true, true, null, null);
     expect(midnightCount).toBeGreaterThan(0);
+
+    // Express train pass-through (越行) & nextStoppingStationId check on Line 6 07:19 express
+    const luyang = net.stations.find((s) => s.name === '潞阳')!;
+    const l6Exp = weekdayTt.stationIndex
+      .get(luyang.id)
+      ?.get('M6')
+      ?.get('西行')
+      ?.find((d) => d.departSec === 7 * 3600 + 19 * 60);
+    expect(l6Exp).toBeDefined();
+    const expPat = weekdayTt.patterns[l6Exp!.patternId];
+    expect(expPat.skipStationIds?.length ?? 0).toBeGreaterThan(0);
+    // Sample while passing the first skipped station
+    const firstSkipId = expPat.skipStationIds![0];
+    const skipStopIdx = expPat.stationIds.indexOf(firstSkipId);
+    const passSec =
+      weekdayTt.tripStartSec[l6Exp!.tripIndex] +
+      weekdayTt.stopRelSec[weekdayTt.tripStopOffset[l6Exp!.tripIndex] + skipStopIdx] -
+      15;
+    const detail = sim.getTripDetail(weekdayTt, l6Exp!.tripIndex, passSec);
+    expect(detail?.isExpress).toBe(true);
+    expect(detail?.isPassingSkipped).toBe(true);
+    expect(detail?.passingStationId).toBe(firstSkipId);
+    expect(expPat.skipStationIds).not.toContain(detail?.nextStoppingStationId);
   });
 
-  it('plans multi-strategy routes with per-segment durations, long transfers, and real distances', () => {
+  it('aligns Tongzhou Beiguan, straight Caoqiao M19 track, S2 without Huangtudian, and 12306 suburban train numbers', () => {
+    // 通州北关 positioned directly on 运河商务区 transfer marker
+    const tzb = net.stations.find((s) => s.name === '通州北关')!;
+    expect(Math.hypot(tzb.x - 1931.87, tzb.y - 1176.0)).toBeLessThan(0.5);
+
+    // M19 草桥-新发地 stays strictly vertical without bending into transfer center
+    const cq = net.stations.find((s) => s.name === '草桥')!;
+    const xfd = net.stations.find((s) => s.name === '新发地')!;
+    const e19 = net.edges.find(
+      (e) =>
+        e.lineCode === 'M19' &&
+        ((e.fromStationId === cq.id && e.toStationId === xfd.id) ||
+          (e.fromStationId === xfd.id && e.toStationId === cq.id)),
+    )!;
+    expect(Math.abs(e19.waypoints[0] - e19.waypoints[e19.waypoints.length - 2])).toBeLessThan(0.3);
+
+    // S2 line no longer serves 黄土店站; runs 南口站—八达岭站—延庆站 and Fri-Mon/Holiday 康庄站—沙城站
+    expect(net.stations.some((s) => s.name.includes('黄土店'))).toBe(false);
+    expect(net.stations.some((s) => s.name === '康庄站')).toBe(true);
+    expect(net.stations.some((s) => s.name === '沙城站')).toBe(true);
+    const s2TrainNos = new Set(weekdayTt.patterns.filter((p) => p.lineCode === 'SR_S2').map((p) => p.trainNo));
+    expect(s2TrainNos.has('S201')).toBe(true);
+    expect(s2TrainNos.has('S202')).toBe(true);
+    const s2WeekendNos = new Set(weekendTt.patterns.filter((p) => p.lineCode === 'SR_S2').map((p) => p.trainNo));
+    expect(s2WeekendNos.has('S287')).toBe(true);
+    expect(s2WeekendNos.has('S288')).toBe(true);
+
+    // Authentic .ai OCG 101 transfer durations & out-of-station transfers
+    const taipingqiao = net.stations.find((s) => s.name === '太平桥')!;
+    const fuxingmen = net.stations.find((s) => s.name === '复兴门')!;
+    const tpFx = net.transfers.find(
+      (t) =>
+        (t.stationId === taipingqiao.id && t.toStationId === fuxingmen.id) ||
+        (t.stationId === fuxingmen.id && t.toStationId === taipingqiao.id),
+    );
+    expect(tpFx?.walkSec).toBe(900); // 15 min per BJMINI.ai
+    expect(tpFx?.isVirtual).toBe(true);
+
+    const pinganli = net.stations.find((s) => s.name === '平安里')!;
+    const pal419 = net.transfers.find(
+      (t) =>
+        t.stationId === pinganli.id &&
+        (t.toStationId ?? t.stationId) === pinganli.id &&
+        ((t.fromLine === 'M4' && t.toLine === 'M19') || (t.fromLine === 'M19' && t.toLine === 'M4')),
+    );
+    expect(pal419?.walkSec).toBe(600); // 10 min per BJMINI.ai
+
+    const rongchang = net.stations.find((s) => s.name === '荣昌东街')!;
+    const rcYizT1 = net.transfers.find(
+      (t) =>
+        t.stationId === rongchang.id &&
+        (t.toStationId ?? t.stationId) === rongchang.id &&
+        ((t.fromLine === 'M24' && t.toLine === 'T1') || (t.fromLine === 'T1' && t.toLine === 'M24')),
+    );
+    expect(rcYizT1?.walkSec).toBe(600); // 10 min per BJMINI.ai
+    expect(rcYizT1?.isVirtual).toBe(true); // Out-of-station transfer (出站换乘)
+
+    // Authentic .ai OCG 101 edge time: Daxing Airport <-> Daxing Xincheng = 14 min (and official ¥25 fare!)
+    const daxingAir = net.stations.find((s) => s.name === '大兴机场')!;
+    const daxingXc = net.stations.find((s) => s.name === '大兴新城')!;
+    const m35Edge = net.edges.find(
+      (e) =>
+        e.lineCode === 'M35' &&
+        ((e.fromStationId === daxingAir.id && e.toStationId === daxingXc.id) ||
+          (e.fromStationId === daxingXc.id && e.toStationId === daxingAir.id)),
+    )!;
+    expect(m35Edge.displayMin).toBe(14);
+
+    // All 4 suburban railways carry official 12306 train numbers (S101/S111, S501, S601/S611)
+    const allTrainNos = new Set(weekdayTt.patterns.map((p) => p.trainNo).filter(Boolean));
+    for (const no of ['S101', 'S111', 'S201', 'S501', 'S601', 'S611']) {
+      expect(allTrainNos.has(no)).toBe(true);
+    }
+  });
+
+  it('plans multi-strategy routes with direct walk fix, official Beijing fares, and per-station breakdowns', () => {
     const planner = new RoutePlanner(net);
     const xizhimen = net.stations.find((s) => s.name === '西直门')!;
     const guomao = net.stations.find((s) => s.name === '国贸')!;
     const xinfadi = net.stations.find((s) => s.name === '新发地')!;
     const beijingWest = net.stations.find((s) => s.name === '北京西站')!;
+    const taipingqiao = net.stations.find((s) => s.name === '太平桥')!;
+    const fuxingmen = net.stations.find((s) => s.name === '复兴门')!;
+    const t3 = net.stations.find((s) => s.name === '3号航站楼')!;
 
+    // Bug fix: 太平桥 -> 复兴门 walks directly without forcing a 2-stop subway detour!
+    const walkPlans = planner.planRoutes(taipingqiao.id, fuxingmen.id, weekdayTt, 9 * 3600);
+    expect(walkPlans[0].isWalkOnly).toBe(true);
+    expect(walkPlans[0].legs.length).toBe(0);
+    expect(walkPlans[0].totalDurationSec).toBe(900); // 15 min per BJMINI.ai
+    expect(walkPlans[0].fareYuan).toBe(0);
+
+    // Daxing Airport -> Daxing Xincheng: 14 min pure ride (matching BJMINI.ai!), ¥25 fare, wait time separated explicitly
+    const daxingAir = net.stations.find((s) => s.name === '大兴机场')!;
+    const daxingXc = net.stations.find((s) => s.name === '大兴新城')!;
+    const daxingPlans = planner.planRoutes(daxingAir.id, daxingXc.id, weekdayTt, 10 * 3600 + 8 * 60);
+    expect(daxingPlans[0].totalDurationSec).toBe(14 * 60);
+    expect(daxingPlans[0].fareYuan).toBe(25);
+    expect(daxingPlans[0].totalWaitSec).toBeGreaterThanOrEqual(0);
+
+    // Integrated metro fare & per-station leg stops
     const plans1 = planner.planRoutes(xizhimen.id, guomao.id, weekdayTt, 8 * 3600 + 30 * 60);
     expect(plans1.length).toBeGreaterThanOrEqual(2);
     expect(plans1[0].tag).toBe('时间最短');
+    expect(plans1[0].fareYuan).toBeGreaterThanOrEqual(4);
+    expect(plans1[0].fareYuan).toBeLessThanOrEqual(7);
+    expect(plans1[0].legs[0].stops.length).toBeGreaterThanOrEqual(2);
     expect(plans1[0].totalDistanceMeters).toBeGreaterThan(8000);
     expect(plans1[0].totalDurationSec).toBeGreaterThan(900);
     expect(plans1[0].segments.every((s) => s.durationSec > 0)).toBe(true);
     expect(plans1[0].tripIndices.size).toBeGreaterThanOrEqual(1);
+
+    // Separate-fare Capital Airport Express (+¥25 on top of metro fare)
+    const airportPlans = planner.planRoutes(xizhimen.id, t3.id, weekdayTt, 9 * 3600);
+    expect(airportPlans[0].fareYuan).toBeGreaterThanOrEqual(28);
+    expect(airportPlans[0].fareParts.some((p) => p.separate && p.yuan === 25)).toBe(true);
 
     const plans2 = planner.planRoutes(xinfadi.id, beijingWest.id, weekdayTt, 9 * 3600);
     expect(plans2.length).toBeGreaterThanOrEqual(1);

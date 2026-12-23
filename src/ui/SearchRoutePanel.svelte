@@ -7,6 +7,15 @@
     RouteSegmentDetail,
     StationInfo,
   } from '../core/types';
+  import {
+    AI_QUATREFOIL_PATH,
+    AI_QUATREFOIL_VIEWBOX,
+    AI_TRANSFER_ARROW_BODY_1,
+    AI_TRANSFER_ARROW_BODY_2,
+    AI_TRANSFER_ARROW_COLOR,
+    AI_TRANSFER_ARROW_WING_1,
+    AI_TRANSFER_ARROW_WING_2,
+  } from './aiSymbols';
   import { formatClockHM, formatDistanceKm, formatDurationMin } from './formatters';
   import Icon from './Icon.svelte';
   import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
@@ -36,6 +45,17 @@
   let activeInput = $state<'origin' | 'dest' | null>(null);
   let originQuery = $state('');
   let destQuery = $state('');
+  let expandedLegs = $state<Record<number, boolean>>({});
+
+  // Reset expanded legs when active route changes
+  $effect(() => {
+    void appState.activeRoute?.id;
+    expandedLegs = {};
+  });
+
+  function toggleLegExpand(idx: number) {
+    expandedLegs = { ...expandedLegs, [idx]: !expandedLegs[idx] };
+  }
 
   // Mobile draggable M3 Bottom Sheet state (0 = expanded 74vh, 1 = half 46vh)
   let sheetHeightVh = $state(62);
@@ -43,19 +63,17 @@
   let dragStartH = 62;
   let isDraggingSheet = $state(false);
 
-  // Sync input values cleanly whenever origin/destination IDs change (fixes blank input bug!)
+  // Always sync input text cleanly whenever origin/destination IDs change externally (e.g. clicking map stations!)
   $effect(() => {
     const oid = appState.originStationId;
-    if (activeInput !== 'origin') {
-      originQuery = oid !== null ? (net.stations[oid]?.name ?? '') : '';
-    }
+    originQuery = oid !== null ? (net.stations[oid]?.name ?? '') : '';
+    if (activeInput === 'origin') activeInput = null;
   });
 
   $effect(() => {
     const did = appState.destinationStationId;
-    if (activeInput !== 'dest') {
-      destQuery = did !== null ? (net.stations[did]?.name ?? '') : '';
-    }
+    destQuery = did !== null ? (net.stations[did]?.name ?? '') : '';
+    if (activeInput === 'dest') activeInput = null;
   });
 
   const primaryRouteColor = $derived.by(() => {
@@ -291,14 +309,33 @@
           class={['plan-tab', { active: appState.activeRouteIndex === idx }]}
           onclick={() => onSelectRoute(idx)}
         >
-          <span class="plan-tag">{plan.tag}</span>
+          <div class="plan-top-row">
+            <span class="plan-tag">{plan.tag}</span>
+            <span class="fare-pill tabular-nums">{plan.fareYuan === 0 ? '步行 ¥0' : `¥${plan.fareYuan}`}</span>
+          </div>
           <strong class="tabular-nums">{formatDurationMin(plan.totalDurationSec)}</strong>
           <span class="plan-meta tabular-nums">
-            {formatDistanceKm(plan.totalDistanceMeters)} · {plan.transferCount === 0 ? '直达' : `${plan.transferCount}换乘`}
+            {#if plan.isWalkOnly}
+              直接步行 · {plan.totalDistanceMeters} m
+            {:else}
+              {formatDistanceKm(plan.totalDistanceMeters)} · {plan.transferCount === 0 ? '直达' : `${plan.transferCount}换乘`}{#if plan.totalWaitSec >= 60} · 候车 {Math.round(plan.totalWaitSec / 60)} 分{/if}
+            {/if}
           </span>
         </button>
       {/each}
     </div>
+
+    {#if appState.activeRoute && appState.activeRoute.fareParts.some((p) => p.separate)}
+      <div class="fare-breakdown-bar tabular-nums">
+        <span class="fb-title">分段计费明细</span>
+        <span class="fb-parts">
+          {#each appState.activeRoute.fareParts as part, pi (pi)}
+            {#if pi > 0} + {/if}
+            <span class={['fb-item', { sep: Boolean(part.separate) }]}>{part.label} ¥{part.yuan}</span>
+          {/each}
+        </span>
+      </div>
+    {/if}
 
     {#if timelineItems.length > 0}
       <div class="route-detail">
@@ -313,15 +350,21 @@
               <Icon name={item.seg.isVirtualTransfer ? 'walk' : 'transfer'} size={18} />
               <div class="xfer-text">
                 <strong>
-                  {item.stationName}
-                  {item.seg.isVirtualTransfer
-                    ? ' · 出站虚拟换乘'
-                    : item.seg.isLongTransfer
-                      ? ' · 长距离换乘'
-                      : ' · 站内换乘'}
+                  {#if appState.activeRoute?.isWalkOnly}
+                    {item.stationName} → {net.stations[item.seg.toStationId]?.name} · 直接步行可达
+                  {:else}
+                    {item.stationName}
+                    {item.seg.isVirtualTransfer
+                      ? item.seg.fromStationId !== item.seg.toStationId
+                        ? ' · 出站虚拟换乘'
+                        : ' · 出站换乘'
+                      : item.seg.isLongTransfer
+                        ? ' · 长距离换乘'
+                        : ' · 站内换乘'}
+                  {/if}
                 </strong>
                 <span class="tabular-nums">
-                  步行约 {item.mins} 分钟 · {item.seg.distanceMeters} m
+                  步行约 {item.mins} 分钟{#if item.seg.distanceMeters > 0} · {item.seg.distanceMeters} m{:else if item.seg.isEstimatedTransfer}（经验估算）{/if}
                 </span>
               </div>
             </div>
@@ -335,8 +378,14 @@
                     style:background={item.lineColor}
                     style:color={contrastOnHex(item.lineColor)}
                   >{item.lineName}</span>
+                  {#if item.leg.trainNo}
+                    <span class="train-no-chip tabular-nums">{item.leg.trainNo}次</span>
+                  {/if}
                   {#if item.leg.direction}
                     <span class="leg-dir">{item.leg.direction}</span>
+                  {/if}
+                  {#if item.leg.isExpress}
+                    <span class="express-chip">大站快车</span>
                   {/if}
                   {#if item.leg.isShortTurn && item.terminusName}
                     <span class="short-chip">区间→{item.terminusName}</span>
@@ -356,19 +405,80 @@
                   </button>
                   {#if item.leg.departSec !== undefined && item.leg.arriveSec !== undefined}
                     <span class="leg-time tabular-nums">
-                      {formatClockHM(item.leg.departSec)}–{formatClockHM(item.leg.arriveSec)}
+                      {#if item.leg.waitSec >= 60}<span class="wait-inline">候车{Math.round(item.leg.waitSec / 60)}分</span> · {/if}{formatClockHM(item.leg.departSec)}–{formatClockHM(item.leg.arriveSec)}
                     </span>
                   {/if}
                 </div>
 
-                {#if item.leg.tripIndex !== undefined}
-                  <button
-                    class="track-btn"
-                    onclick={() => onTrackTrip(item.leg.tripIndex!, item.leg.departSec)}
-                  >
-                    <Icon name="train" size={15} />
-                    <span>追踪这趟列车</span>
-                  </button>
+                <div class="leg-actions">
+                  {#if item.leg.tripIndex !== undefined}
+                    <button
+                      class="track-btn"
+                      onclick={() => onTrackTrip(item.leg.tripIndex!, item.leg.departSec)}
+                    >
+                      <Icon name="train" size={15} />
+                      <span>追踪这趟列车</span>
+                    </button>
+                  {/if}
+                  {#if item.leg.stops.length >= 2}
+                    <button
+                      class="expand-stops-btn"
+                      onclick={() => toggleLegExpand(idx)}
+                      aria-expanded={Boolean(expandedLegs[idx])}
+                    >
+                      <span>{expandedLegs[idx] ? '收起逐站' : `展开 ${item.leg.stopCount} 站与用时`}</span>
+                      <span class={['chev', { open: Boolean(expandedLegs[idx]) }]}>▾</span>
+                    </button>
+                  {/if}
+                </div>
+
+                <!-- Authentic BJMINI.ai-styled per-station vertical schematic with plump stroke-free quatrefoil shields! -->
+                {#if expandedLegs[idx] && item.leg.stops.length >= 2}
+                  <div class="ai-stops-list" style:--line-hex={item.lineColor}>
+                    {#each item.leg.stops as step, si (step.stationId)}
+                      {#if si > 0}
+                        <div class="ai-seg-row">
+                          <div class="ai-rail-col">
+                            <span class="ai-rail-line"></span>
+                            <span class="ai-quatrefoil tabular-nums" title={`区间约 ${step.intervalMin} 分钟`}>
+                              <svg viewBox={AI_QUATREFOIL_VIEWBOX} class="qf-svg" aria-hidden="true">
+                                <path d={AI_QUATREFOIL_PATH} fill="var(--qf-fill)" />
+                              </svg>
+                              <span class="qf-num">{step.intervalMin}</span>
+                            </span>
+                          </div>
+                          <span class="ai-seg-hint tabular-nums">{step.intervalMin} 分钟</span>
+                        </div>
+                      {/if}
+                      <button
+                        class={['ai-stop-row', { terminal: si === 0 || si === item.leg.stops.length - 1 }]}
+                        onclick={() => onFocusStation(step.stationId)}
+                      >
+                        <span class="ai-node-col">
+                          {#if (net.stations[step.stationId]?.lines.length ?? 0) >= 2}
+                            <svg viewBox="0 0 32 32" class="ai-xfer-svg" aria-hidden="true">
+                              <circle cx="16" cy="16" r="12.2" fill="var(--md-surface-low)" stroke="var(--md-on-surface)" stroke-width="3.2" />
+                              <path d={AI_TRANSFER_ARROW_BODY_1} fill="var(--md-surface-low)" stroke={AI_TRANSFER_ARROW_COLOR} stroke-width="0.6" />
+                              <path d={AI_TRANSFER_ARROW_BODY_2} fill="var(--md-surface-low)" stroke={AI_TRANSFER_ARROW_COLOR} stroke-width="0.6" />
+                              <path d={AI_TRANSFER_ARROW_WING_1} fill={AI_TRANSFER_ARROW_COLOR} />
+                              <path d={AI_TRANSFER_ARROW_WING_2} fill={AI_TRANSFER_ARROW_COLOR} />
+                            </svg>
+                          {:else}
+                            <span
+                              class={[
+                                'ai-station-dot',
+                                { terminal: si === 0 || si === item.leg.stops.length - 1 },
+                              ]}
+                            ></span>
+                          {/if}
+                        </span>
+                        <span class="ai-stop-name">{net.stations[step.stationId]?.name}</span>
+                        {#if step.arrivalSec !== undefined}
+                          <span class="ai-stop-time tabular-nums">{formatClockHM(step.arrivalSec)}</span>
+                        {/if}
+                      </button>
+                    {/each}
+                  </div>
                 {/if}
               </div>
             </div>
@@ -396,6 +506,7 @@
     color: var(--md-on-surface);
     border: 1px solid var(--md-outline-variant);
     box-shadow: 0 14px 38px rgba(8, 16, 40, 0.2);
+    overflow: hidden;
     transition:
       background-color 260ms var(--m3-easing-standard),
       transform 280ms var(--m3-easing-emphasized-decel),
@@ -418,6 +529,7 @@
     display: flex;
     gap: 8px;
     align-items: center;
+    flex-shrink: 0;
   }
 
   .inputs-col {
@@ -543,7 +655,9 @@
     display: flex;
     gap: 8px;
     overflow-x: auto;
+    overflow-y: visible;
     padding-bottom: 2px;
+    flex-shrink: 0;
   }
 
   .plan-tab {
@@ -568,6 +682,56 @@
     color: var(--md-on-primary-container);
   }
 
+  .plan-top-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .fare-pill {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.09);
+    color: var(--md-on-surface);
+  }
+
+  .plan-tab.active .fare-pill {
+    background: rgba(255, 255, 255, 0.36);
+    color: var(--md-on-primary-container);
+  }
+
+  .fare-breakdown-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 12px;
+    border-radius: 14px;
+    background: var(--md-surface-low);
+    border: 1px dashed var(--md-outline-variant);
+    font-size: 11px;
+    color: var(--md-on-surface-variant);
+    flex-shrink: 0;
+  }
+
+  .fb-title {
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .fb-parts {
+    text-align: right;
+  }
+
+  .fb-item.sep {
+    font-weight: 700;
+    color: var(--md-primary);
+  }
+
   .plan-tag {
     font-size: 10.5px;
     font-weight: 700;
@@ -588,7 +752,10 @@
   }
 
   .route-detail {
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -597,6 +764,7 @@
 
   .leg-card {
     display: flex;
+    flex-shrink: 0;
     border-radius: 18px;
     overflow: hidden;
     background: var(--md-surface-low);
@@ -675,6 +843,12 @@
     margin-left: auto;
     font-size: 11.5px;
     color: var(--md-on-surface-variant);
+    white-space: nowrap;
+  }
+
+  .wait-inline {
+    font-weight: 700;
+    color: var(--md-primary);
   }
 
   .track-btn {
@@ -697,10 +871,207 @@
     transform: scale(0.95);
   }
 
+  .leg-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .train-no-chip {
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+  }
+
+  .express-chip {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1.5px solid #0284c7;
+    color: #0284c7;
+  }
+
+  :global(:root[data-theme='dark']) .express-chip {
+    border-color: #38bdf8;
+    color: #38bdf8;
+  }
+
+  .expand-stops-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid var(--md-outline-variant);
+    border-radius: 999px;
+    padding: 5px 10px;
+    background: var(--md-surface-container);
+    color: var(--md-on-surface-variant);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 160ms;
+  }
+
+  .expand-stops-btn:hover {
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+  }
+
+  .chev {
+    display: inline-block;
+    transition: transform 200ms var(--m3-easing-standard);
+  }
+
+  .chev.open {
+    transform: rotate(180deg);
+  }
+
+  .ai-stops-list {
+    --qf-fill: color-mix(in srgb, var(--line-hex) 18%, #ffffff);
+    margin-top: 4px;
+    padding: 8px 6px 4px;
+    border-top: 1px dashed var(--md-outline-variant);
+    display: flex;
+    flex-direction: column;
+  }
+
+  :global(:root[data-theme='dark']) .ai-stops-list {
+    --qf-fill: color-mix(in srgb, var(--line-hex) 26%, #131b2e);
+  }
+
+  .ai-stop-row {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--md-on-surface);
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+    transition: background 140ms;
+  }
+
+  .ai-stop-row:hover {
+    background: var(--md-secondary-container);
+  }
+
+  .ai-stop-row.terminal .ai-stop-name {
+    font-weight: 700;
+  }
+
+  .ai-node-col,
+  .ai-rail-col {
+    position: relative;
+    width: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .ai-xfer-svg {
+    width: 18px;
+    height: 18px;
+    display: block;
+  }
+
+  .ai-station-dot {
+    width: 13px;
+    height: 13px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 2.8px solid var(--line-hex);
+    box-shadow: 0 0 0 1.5px var(--md-surface-low);
+    box-sizing: border-box;
+  }
+
+  :global(:root[data-theme='dark']) .ai-station-dot {
+    background: #0d1321;
+  }
+
+  .ai-station-dot.terminal {
+    width: 14px;
+    height: 14px;
+    border-width: 3.2px;
+  }
+
+  .ai-seg-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 6px;
+    height: 26px;
+  }
+
+  .ai-rail-line {
+    position: absolute;
+    top: -10px;
+    bottom: -10px;
+    left: 50%;
+    width: 4.5px;
+    transform: translateX(-50%);
+    background: var(--line-hex);
+  }
+
+  .ai-quatrefoil {
+    position: relative;
+    z-index: 1;
+    width: 24px;
+    height: 23px;
+    display: grid;
+    place-items: center;
+    filter: drop-shadow(0 0 1.2px var(--md-surface-low));
+  }
+
+  .qf-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .qf-num {
+    position: relative;
+    font-size: 10px;
+    font-weight: 800;
+    color: var(--line-hex);
+    line-height: 1;
+  }
+
+  :global(:root[data-theme='dark']) .qf-num {
+    color: #f1f5ff;
+  }
+
+  .ai-seg-hint {
+    font-size: 10.5px;
+    color: var(--md-on-surface-variant);
+    opacity: 0.78;
+  }
+
+  .ai-stop-name {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .ai-stop-time {
+    font-size: 11px;
+    color: var(--md-on-surface-variant);
+  }
+
   .xfer-row {
     display: flex;
     align-items: center;
     gap: 10px;
+    flex-shrink: 0;
     padding: 9px 12px;
     border-radius: 16px;
     background: var(--md-secondary-container);

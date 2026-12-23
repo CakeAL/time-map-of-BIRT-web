@@ -1,0 +1,1016 @@
+<script lang="ts">
+  import { appState } from '../core/layerStore.svelte';
+  import type { LineInfo, NetworkData, StationInfo, TrackEdge } from '../core/types';
+  import {
+    AI_QUATREFOIL_PATH,
+    AI_QUATREFOIL_VIEWBOX,
+    AI_RAILWAY_STATION_PATH,
+    AI_TRANSFER_ARROW_BODY_1,
+    AI_TRANSFER_ARROW_BODY_2,
+    AI_TRANSFER_ARROW_COLOR,
+    AI_TRANSFER_ARROW_WING_1,
+    AI_TRANSFER_ARROW_WING_2,
+  } from './aiSymbols';
+  import { formatDistanceKm } from './formatters';
+  import Icon from './Icon.svelte';
+  import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
+
+  interface Props {
+    net: NetworkData;
+    lineMap: Map<string, LineInfo>;
+    onJumpToStation: (stationId: number) => void;
+    onOpenTimetable: (stationId: number, lineCode: string) => void;
+  }
+
+  let { net, lineMap, onJumpToStation, onOpenTimetable }: Props = $props();
+
+  let selectedLineCode = $state<string | null>(null);
+  let reversed = $state(false);
+  let selectedBranch = $state<'main' | 'branch'>('main');
+  let axisEl = $state<HTMLDivElement | null>(null);
+
+  // Sync external pre-selected line if set via appState
+  $effect(() => {
+    if (appState.showLinesModal && appState.explorerLineCode) {
+      selectedLineCode = appState.explorerLineCode;
+      reversed = false;
+      selectedBranch = 'main';
+    }
+  });
+
+  const metroLines = $derived(net.lines.filter((l) => l.style !== 'suburban_double'));
+  const suburbanLines = $derived(net.lines.filter((l) => l.style === 'suburban_double'));
+
+  const activeLine = $derived(
+    selectedLineCode ? (lineMap.get(selectedLineCode) ?? null) : null,
+  );
+
+  const activeColor = $derived(
+    activeLine
+      ? appState.darkMode
+        ? activeLine.darkColor
+        : activeLine.color
+      : '#0B173B',
+  );
+  const activeFg = $derived(contrastOnHex(activeColor));
+  const m3Style = $derived(buildM3StyleVars(activeLine?.color ?? '#0B173B', appState.darkMode));
+
+  interface SchematicNode {
+    station: StationInfo;
+    intervalMinFromPrev: number;
+    distFromPrevM: number;
+    cumMin: number;
+    cumDistM: number;
+    otherLines: LineInfo[];
+  }
+
+  // Reconstruct ordered schematic station chain (including loop closing segment and SR_S6 Miyunbei/Huairoubei branch!)
+  const lineSchematic = $derived.by(() => {
+    if (!activeLine) {
+      return { nodes: [] as SchematicNode[], totalMin: 0, totalDistM: 0, hasBranch: false, loopCloseMin: 0 };
+    }
+    const lineEdges = net.edges.filter((e) => e.lineCode === activeLine.code);
+    if (lineEdges.length === 0) {
+      return { nodes: [] as SchematicNode[], totalMin: 0, totalDistM: 0, hasBranch: false, loopCloseMin: 0 };
+    }
+
+    // Detect branch (e.g. SR_S6 通密线 splits at 怀柔站 into 怀柔北支线 and 密云北主线)
+    const outMap = new Map<number, TrackEdge[]>();
+    for (const e of lineEdges) {
+      const arr = outMap.get(e.fromStationId) ?? [];
+      arr.push(e);
+      outMap.set(e.fromStationId, arr);
+    }
+    const hasBranch = [...outMap.values()].some((arr) => arr.length > 1);
+
+    const orderedEdges: TrackEdge[] = [];
+    const visited = new Set<number>();
+    let cur = lineEdges[0].fromStationId;
+    let loopCloseMin = 0;
+
+    while (true) {
+      visited.add(cur);
+      const outs = (outMap.get(cur) ?? []).filter((e) => !visited.has(e.toStationId));
+      if (outs.length === 0) {
+        // Check loop closing edge back to start
+        const closing = (outMap.get(cur) ?? []).find((e) => e.toStationId === lineEdges[0].fromStationId);
+        if (closing) loopCloseMin = closing.displayMin || Math.max(1, Math.round(closing.nominalDurationSec / 60));
+        break;
+      }
+      let nextEdge = outs[0];
+      if (outs.length > 1) {
+        // Handle branch splits: SR_S6 (密云北主线 vs 怀柔北支线) and SR_S2 (延庆方向 vs 康庄·沙城方向)
+        const mainBranchEdge = outs.find((e) => {
+          const nm = net.stations[e.toStationId]?.name ?? '';
+          return nm.includes('密云') || nm.includes('延庆');
+        });
+        const otherEdge = outs.find((e) => e !== mainBranchEdge) ?? outs[0];
+        nextEdge = selectedBranch === 'main' && mainBranchEdge ? mainBranchEdge : otherEdge;
+      }
+      orderedEdges.push(nextEdge);
+      cur = nextEdge.toStationId;
+    }
+
+    let edgeSeq = orderedEdges;
+    if (reversed) {
+      edgeSeq = [...orderedEdges].reverse().map((e) => ({
+        ...e,
+        fromStationId: e.toStationId,
+        toStationId: e.fromStationId,
+      }));
+    }
+
+    const nodes: SchematicNode[] = [];
+    let cumMin = 0;
+    let cumDistM = 0;
+
+    const pushSt = (sid: number, segMin: number, segDist: number) => {
+      const st = net.stations[sid];
+      if (!st) return;
+      cumMin += segMin;
+      cumDistM += segDist;
+      const otherLines = st.lines
+        .filter((lc) => lc !== activeLine.code)
+        .map((lc) => lineMap.get(lc))
+        .filter((l): l is LineInfo => Boolean(l));
+      nodes.push({
+        station: st,
+        intervalMinFromPrev: segMin,
+        distFromPrevM: segDist,
+        cumMin,
+        cumDistM,
+        otherLines,
+      });
+    };
+
+    if (edgeSeq.length > 0) {
+      pushSt(edgeSeq[0].fromStationId, 0, 0);
+      for (const e of edgeSeq) {
+        const mins = e.displayMin || Math.max(1, Math.round(e.nominalDurationSec / 60));
+        pushSt(e.toStationId, mins, e.distanceMeters);
+      }
+    }
+
+    return {
+      nodes,
+      totalMin: cumMin + (activeLine.isLoop ? loopCloseMin : 0),
+      totalDistM: cumDistM,
+      hasBranch,
+      loopCloseMin,
+    };
+  });
+
+  // Precompute station count per line for the grid tiles
+  const lineStationCount = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const st of net.stations) {
+      for (const lc of st.lines) counts.set(lc, (counts.get(lc) ?? 0) + 1);
+    }
+    return counts;
+  });
+
+  function openLine(code: string) {
+    selectedLineCode = code;
+    appState.explorerLineCode = code;
+    reversed = false;
+    selectedBranch = 'main';
+    if (axisEl) axisEl.scrollLeft = 0;
+  }
+
+  function close() {
+    appState.showLinesModal = false;
+    if (appState.activeMobileTab === 'lines') appState.activeMobileTab = 'map';
+  }
+
+  function handleStationClick(stationId: number) {
+    close();
+    onJumpToStation(stationId);
+  }
+
+  function onAxisWheel(e: WheelEvent) {
+    if (!axisEl) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      axisEl.scrollLeft += e.deltaY * 1.15;
+    }
+  }
+
+  function scrollAxis(deltaPx: number) {
+    axisEl?.scrollBy({ left: deltaPx, behavior: 'smooth' });
+  }
+
+  function lineBg(l: LineInfo): string {
+    return appState.darkMode ? l.darkColor : l.color;
+  }
+
+  function lineFg(l: LineInfo): string {
+    return contrastOnHex(lineBg(l));
+  }
+
+  // Official Beijing Rail internal/suburban numbering displayed in parentheses on non-numeric lines
+  const LINE_CODE_HINT: Record<string, string> = {
+    M24: '24号线',
+    M25: '25号线',
+    M25Y: '25号线支线',
+    M26: '26号线',
+    M27: '27号线',
+    M29: '29号线',
+    M34: '34号线',
+    M35: '35号线',
+    SR_S1: 'S1',
+    SR_S2: 'S2',
+    SR_S5: 'S5',
+    SR_S6: 'S6',
+  };
+
+  function displayLineTitle(l: LineInfo): { num: string; rest: string; hint: string } {
+    const m = l.name.match(/^(\d+)(.*)$/);
+    if (m) return { num: m[1], rest: m[2], hint: '' };
+    return { num: '', rest: l.name, hint: LINE_CODE_HINT[l.code] ?? '' };
+  }
+</script>
+
+{#if appState.showLinesModal}
+  <div class="lx-backdrop" role="presentation" onclick={close}>
+    <div
+      class="lx-modal"
+      style={`${m3Style};--line-hex:${activeColor}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label="北京轨道交通线路图鉴"
+      tabindex="-1"
+      onclick={(e) => e.stopPropagation()}
+      onkeydown={(e) => e.key === 'Escape' && close()}
+    >
+      {#if !activeLine}
+        <!-- VIEW 1: Authentic BJMINI.ai + Beijing Subway Official Grid of All Lines -->
+        <div class="lx-grid-head">
+          <div class="lx-head-left">
+            <img src="./assets/icon-scallop-ring.svg" alt="" class="lx-ring-icon" />
+            <div>
+              <h2>线路图鉴 · 单线区间用时</h2>
+              <p>点击任意线路进入原稿风格横轴纵览，点击站点即可在地图上精准定位</p>
+            </div>
+          </div>
+          <button class="lx-close light" onclick={close} aria-label="关闭">
+            <Icon name="close" size={20} />
+          </button>
+        </div>
+
+        <div class="lx-grid-body">
+          <div class="lx-sec-title">城市轨道交通（地铁 · 有轨电车 · 机场线）</div>
+          <div class="line-tile-grid">
+            {#each metroLines as line (line.code)}
+              <button
+                class="line-tile"
+                style:background={lineBg(line)}
+                style:color={lineFg(line)}
+                onclick={() => openLine(line.code)}
+              >
+                <div class="tile-main">
+                  {#if displayLineTitle(line).num}
+                    <span class="tile-num tabular-nums">{displayLineTitle(line).num}</span>
+                  {/if}
+                  <span class="tile-name">{displayLineTitle(line).rest}</span>
+                  {#if displayLineTitle(line).hint}
+                    <span class="tile-hint tabular-nums">（{displayLineTitle(line).hint}）</span>
+                  {/if}
+                </div>
+                <span class="tile-meta tabular-nums">
+                  {lineStationCount.get(line.code) ?? 0} 站{line.isLoop ? ' · 环线' : ''}
+                </span>
+              </button>
+            {/each}
+          </div>
+
+          <div class="lx-sec-title sub">北京市郊铁路（不并网单独计费 · 含 12306 车次）</div>
+          <div class="line-tile-grid suburban-grid">
+            {#each suburbanLines as line (line.code)}
+              <button
+                class="line-tile sub-tile"
+                style:background={lineBg(line)}
+                style:color={lineFg(line)}
+                onclick={() => openLine(line.code)}
+              >
+                <div class="tile-main">
+                  <span class="tile-name">{displayLineTitle(line).rest}</span>
+                  {#if displayLineTitle(line).hint}
+                    <span class="tile-hint tabular-nums">（{displayLineTitle(line).hint}）</span>
+                  {/if}
+                </div>
+                <span class="tile-meta tabular-nums">{lineStationCount.get(line.code) ?? 0} 站 · 市郊铁路</span>
+              </button>
+            {/each}
+          </div>
+        </div>
+      {:else}
+        <!-- VIEW 2: Dynamic M3 + Authentic BJMINI.ai Horizontal Schematic Axis -->
+        <div class="lx-detail-hero" style:background={activeColor} style:color={activeFg}>
+          <div class="hero-left-group">
+            <button
+              class="back-btn"
+              onclick={() => {
+                selectedLineCode = null;
+                appState.explorerLineCode = null;
+              }}
+            >
+              ← 所有线路
+            </button>
+            <div class="hero-line-badge tabular-nums">{activeLine.shortName}</div>
+            <div>
+              <h2>{activeLine.name}</h2>
+              <p class="tabular-nums">
+                共 {lineSchematic.nodes.length} 站 · 全程约 {lineSchematic.totalMin} 分钟 · {formatDistanceKm(lineSchematic.totalDistM)}
+                {#if activeLine.isLoop} · 环形线路{/if}
+              </p>
+            </div>
+          </div>
+
+          <div class="hero-right-group">
+            {#if lineSchematic.hasBranch}
+              <div class="branch-switch">
+                <button
+                  class={['br-btn', { active: selectedBranch === 'main' }]}
+                  onclick={() => (selectedBranch = 'main')}
+                >{activeLine.code === 'SR_S2' ? '延庆方向' : '密云北主线'}</button>
+                <button
+                  class={['br-btn', { active: selectedBranch === 'branch' }]}
+                  onclick={() => (selectedBranch = 'branch')}
+                >{activeLine.code === 'SR_S2' ? '康庄·沙城（周五-周一）' : '怀柔北支线'}</button>
+              </div>
+            {/if}
+            <button class="dir-flip-btn" onclick={() => (reversed = !reversed)}>
+              <Icon name="swap" size={16} />
+              <span>
+                {lineSchematic.nodes[0]?.station.name ?? ''} → {lineSchematic.nodes[lineSchematic.nodes.length - 1]?.station.name ?? ''}
+              </span>
+            </button>
+            <div class="axis-scroll-btns">
+              <button class="hero-scroll-btn" onclick={() => scrollAxis(-380)} aria-label="向左滚动">◀</button>
+              <button class="hero-scroll-btn" onclick={() => scrollAxis(380)} aria-label="向右滚动">▶</button>
+            </div>
+            <button class="lx-close" onclick={close} aria-label="关闭">
+              <Icon name="close" size={20} />
+            </button>
+          </div>
+        </div>
+
+        <!-- Horizontal Scrollable Authentic BJMINI.ai Line Axis -->
+        <div class="axis-stage">
+          <div
+            class={['h-axis', { suburban: activeLine.style === 'suburban_double' }]}
+            bind:this={axisEl}
+            onwheel={onAxisWheel}
+          >
+            {#each lineSchematic.nodes as node, idx (node.station.id)}
+              {#if idx > 0}
+                <div class="h-seg">
+                  <div class={['h-rail', { suburban: activeLine.style === 'suburban_double' }]}></div>
+                  <!-- Exact BJMINI.ai stroke-free plump 4-petal quatrefoil interval shield -->
+                  <div class="h-quatrefoil tabular-nums" title={`站间用时 ${node.intervalMinFromPrev} 分钟`}>
+                    <svg viewBox={AI_QUATREFOIL_VIEWBOX} class="h-qf-svg" aria-hidden="true">
+                      <path d={AI_QUATREFOIL_PATH} fill="var(--qf-fill)" />
+                    </svg>
+                    <span class="h-qf-num">{node.intervalMinFromPrev}</span>
+                  </div>
+                </div>
+              {/if}
+
+              <div class="h-node">
+                <!-- Top: Cumulative Time Pill -->
+                <span class="cum-min tabular-nums">
+                  {idx === 0 ? '始发' : `+${node.cumMin}分`}
+                </span>
+
+                <!-- Center: Exact BJMINI.ai Station Symbol (Normal / Transfer Twin-Arrows / 6-Lobe Railway) -->
+                <button
+                  class="station-hit"
+                  onclick={() => handleStationClick(node.station.id)}
+                  title={`在地图上定位 ${node.station.name}`}
+                >
+                  {#if node.station.symbolType === 'metro_transfer' || node.station.symbolType === 'metro_long_transfer'}
+                    <svg viewBox="0 0 32 32" class="st-sym xfer" aria-hidden="true">
+                      <circle cx="16" cy="16" r="14.5" fill="var(--sym-halo)" />
+                      <circle cx="16" cy="16" r="12.2" fill="var(--sym-bg)" stroke="var(--sym-ink)" stroke-width="3.2" />
+                      <path d={AI_TRANSFER_ARROW_BODY_1} fill="var(--sym-bg)" stroke={AI_TRANSFER_ARROW_COLOR} stroke-width="0.6" />
+                      <path d={AI_TRANSFER_ARROW_BODY_2} fill="var(--sym-bg)" stroke={AI_TRANSFER_ARROW_COLOR} stroke-width="0.6" />
+                      <path d={AI_TRANSFER_ARROW_WING_1} fill={AI_TRANSFER_ARROW_COLOR} />
+                      <path d={AI_TRANSFER_ARROW_WING_2} fill={AI_TRANSFER_ARROW_COLOR} />
+                    </svg>
+                  {:else if node.station.symbolType === 'metro_near_railway' || node.station.symbolType === 'suburban_station'}
+                    <svg viewBox="0 0 32 32" class="st-sym rail" aria-hidden="true">
+                      <path d={AI_RAILWAY_STATION_PATH} fill="var(--sym-bg)" stroke="var(--line-hex)" stroke-width="3.2" />
+                    </svg>
+                  {:else}
+                    <span class="st-dot"></span>
+                  {/if}
+                </button>
+
+                <!-- Bottom: Station Name + English + Transfer Pills + Timetable Shortcut -->
+                <button class="st-label-btn" onclick={() => handleStationClick(node.station.id)}>
+                  <strong class="st-zh">{node.station.name}</strong>
+                  {#if node.station.enName}
+                    <span class="st-en">{node.station.enName}</span>
+                  {/if}
+                </button>
+
+                {#if node.otherLines.length > 0}
+                  <div class="xfer-badges">
+                    {#each node.otherLines as ol (ol.code)}
+                      <button
+                        class="xfer-pill"
+                        style:background={lineBg(ol)}
+                        style:color={lineFg(ol)}
+                        onclick={() => openLine(ol.code)}
+                        title={`切换到 ${ol.name}`}
+                      >
+                        {ol.shortName}
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+
+                <button
+                  class="tt-mini-btn"
+                  onclick={() => {
+                    close();
+                    onOpenTimetable(node.station.id, activeLine.code);
+                  }}
+                >
+                  时刻表
+                </button>
+              </div>
+            {/each}
+
+            {#if activeLine.isLoop && lineSchematic.loopCloseMin > 0}
+              <div class="h-seg loop-tail">
+                <div class="h-rail loop-dash"></div>
+                <div class="h-quatrefoil tabular-nums" title={`环线首尾衔接 ${lineSchematic.loopCloseMin} 分钟`}>
+                  <svg viewBox={AI_QUATREFOIL_VIEWBOX} class="h-qf-svg" aria-hidden="true">
+                    <path d={AI_QUATREFOIL_PATH} fill="var(--qf-fill)" />
+                  </svg>
+                  <span class="h-qf-num">{lineSchematic.loopCloseMin}</span>
+                </div>
+              </div>
+              <div class="loop-cap">↺ 环行回 {lineSchematic.nodes[0]?.station.name}</div>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<style>
+  .lx-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 62;
+    background: rgba(5, 11, 28, 0.56);
+    backdrop-filter: blur(8px);
+    display: grid;
+    place-items: center;
+    padding: 16px;
+  }
+
+  .lx-modal {
+    --qf-fill: color-mix(in srgb, var(--line-hex) 18%, #ffffff);
+    --sym-bg: #ffffff;
+    --sym-halo: #ffffff;
+    --sym-ink: #0c1324;
+    width: min(1040px, 100%);
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 28px;
+    background: var(--md-surface-container);
+    color: var(--md-on-surface);
+    border: 1px solid var(--md-outline-variant);
+    box-shadow: 0 28px 72px rgba(4, 10, 32, 0.45);
+    animation: lxIn 260ms var(--m3-easing-emphasized-decel);
+  }
+
+  :global(:root[data-theme='dark']) .lx-modal {
+    --qf-fill: color-mix(in srgb, var(--line-hex) 26%, #131b2e);
+    --sym-bg: #0d1321;
+    --sym-halo: #0d1321;
+    --sym-ink: #f1f5ff;
+  }
+
+  @keyframes lxIn {
+    from {
+      opacity: 0;
+      transform: scale(0.94) translateY(14px);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+  }
+
+  /* Grid View Header matching original BJMINI.ai Indigo Lattice */
+  .lx-grid-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 22px;
+    color: #fff;
+    background-color: #0b173b;
+    background-image: var(--bg-lattice-dark);
+    background-size: 86px 87px;
+    background-repeat: repeat;
+    border-bottom: 1px solid rgba(182, 208, 255, 0.25);
+  }
+
+  .lx-head-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .lx-ring-icon {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+  }
+
+  .lx-grid-head h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 22px;
+    font-weight: 400;
+    letter-spacing: 0.6px;
+  }
+
+  .lx-grid-head p {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: #c8dcff;
+  }
+
+  .lx-close {
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: rgba(0, 0, 0, 0.16);
+    color: inherit;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .lx-close.light {
+    color: #fff;
+  }
+
+  .lx-grid-body {
+    padding: 18px 22px 24px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .lx-sec-title {
+    font-family: var(--font-display);
+    font-size: 15px;
+    letter-spacing: 0.4px;
+    color: var(--md-on-surface-variant);
+  }
+
+  .lx-sec-title.sub {
+    margin-top: 8px;
+  }
+
+  .line-tile-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .line-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 11px 14px;
+    border-radius: 16px;
+    border: 0;
+    cursor: pointer;
+    text-align: left;
+    box-shadow: 0 3px 10px rgba(8, 16, 40, 0.14);
+    transition:
+      transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      box-shadow 180ms;
+  }
+
+  .line-tile:hover {
+    transform: translateY(-2px) scale(1.02);
+    box-shadow: 0 8px 20px rgba(8, 16, 40, 0.22);
+  }
+
+  .line-tile.sub-tile {
+    background-image: repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.08) 0 8px,
+      transparent 8px 16px
+    );
+  }
+
+  .tile-main {
+    display: flex;
+    align-items: baseline;
+    gap: 3px;
+    line-height: 1.1;
+  }
+
+  .tile-num {
+    font-family: var(--font-num);
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+  }
+
+  .tile-name {
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  .tile-hint {
+    font-size: 11.5px;
+    font-weight: 600;
+    opacity: 0.88;
+  }
+
+  .tile-meta {
+    font-size: 11px;
+    opacity: 0.86;
+  }
+
+  /* View 2: Detail Hero */
+  .lx-detail-hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 16px 20px;
+    transition: background-color 260ms var(--m3-easing-standard);
+  }
+
+  .hero-left-group,
+  .hero-right-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .back-btn,
+  .dir-flip-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    background: rgba(0, 0, 0, 0.16);
+    color: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .hero-line-badge {
+    min-width: 40px;
+    height: 40px;
+    padding: 0 10px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.22);
+    border: 1.5px solid rgba(255, 255, 255, 0.42);
+    display: grid;
+    place-items: center;
+    font-family: var(--font-num);
+    font-size: 18px;
+    font-weight: 800;
+  }
+
+  .lx-detail-hero h2 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 800;
+    line-height: 1.15;
+  }
+
+  .lx-detail-hero p {
+    margin: 2px 0 0;
+    font-size: 12px;
+    opacity: 0.9;
+  }
+
+  .branch-switch {
+    display: inline-flex;
+    background: rgba(0, 0, 0, 0.2);
+    border-radius: 999px;
+    padding: 2px;
+  }
+
+  .br-btn {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .br-btn.active {
+    background: #ffffff;
+    color: #0f172a;
+  }
+
+  .axis-scroll-btns {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .hero-scroll-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    background: rgba(0, 0, 0, 0.16);
+    color: inherit;
+    cursor: pointer;
+    font-size: 12px;
+    display: grid;
+    place-items: center;
+  }
+
+  /* Horizontal Schematic Stage */
+  .axis-stage {
+    padding: 16px 20px 22px;
+    display: flex;
+    flex-direction: column;
+    background: var(--md-surface-low);
+  }
+
+  .h-axis {
+    display: flex;
+    align-items: flex-start;
+    overflow-x: auto;
+    padding: 22px 18px 20px;
+    border-radius: 20px;
+    background: #ffffff;
+    border: 1px solid var(--md-outline-variant);
+    /* Ultra-subtle authentic BJMINI.ai paper 田字格 */
+    background-image:
+      linear-gradient(to right, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  :global(:root[data-theme='dark']) .h-axis {
+    background-color: #0d1321;
+    background-image:
+      linear-gradient(to right, rgba(148, 163, 184, 0.07) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(148, 163, 184, 0.07) 1px, transparent 1px);
+  }
+
+  .h-node {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    width: 96px;
+    flex-shrink: 0;
+  }
+
+  .cum-min {
+    height: 22px;
+    line-height: 22px;
+    box-sizing: border-box;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--md-on-surface-variant);
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--md-surface-highest);
+  }
+
+  .station-hit {
+    position: relative;
+    z-index: 2;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  .station-hit:hover {
+    transform: scale(1.22);
+  }
+
+  .st-sym {
+    width: 31px;
+    height: 31px;
+    display: block;
+  }
+
+  .st-dot {
+    width: 23px;
+    height: 23px;
+    border-radius: 999px;
+    background: var(--sym-bg);
+    border: 4.5px solid var(--line-hex);
+    box-sizing: border-box;
+    box-shadow: 0 0 0 2.2px var(--sym-halo);
+  }
+
+  /* Seamless continuous rail mathematically locked to station-hit center: cum-min (22px) + gap (8px) = 30px! */
+  .h-seg {
+    position: relative;
+    width: 118px;
+    height: 34px;
+    margin-top: 30px;
+    margin-left: -48px;
+    margin-right: -48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .h-rail {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 9px;
+    transform: translateY(-50%);
+    background: var(--line-hex);
+  }
+
+  .h-rail.suburban {
+    height: 9px;
+    background: repeating-linear-gradient(
+      90deg,
+      var(--line-hex) 0 12px,
+      #ffffff 12px 24px
+    );
+    border-top: 1.5px solid var(--line-hex);
+    border-bottom: 1.5px solid var(--line-hex);
+  }
+
+  .h-rail.loop-dash {
+    background: repeating-linear-gradient(
+      90deg,
+      var(--line-hex) 0 8px,
+      transparent 8px 14px
+    );
+  }
+
+  .h-quatrefoil {
+    position: relative;
+    z-index: 3;
+    width: 30px;
+    height: 29px;
+    display: grid;
+    place-items: center;
+  }
+
+  .h-qf-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .h-qf-num {
+    position: relative;
+    font-family: var(--font-num);
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--line-hex);
+    line-height: 1;
+  }
+
+  :global(:root[data-theme='dark']) .h-qf-num {
+    color: #f1f5ff;
+  }
+
+  .st-label-btn {
+    border: 0;
+    background: transparent;
+    color: var(--md-on-surface);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 8px;
+    text-align: center;
+  }
+
+  .st-label-btn:hover {
+    background: var(--md-secondary-container);
+  }
+
+  .st-zh {
+    font-size: 13.5px;
+    font-weight: 700;
+    line-height: 1.2;
+    word-break: keep-all;
+  }
+
+  .st-en {
+    font-size: 9.5px;
+    color: var(--md-on-surface-variant);
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .xfer-badges {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  .xfer-pill {
+    border: 0;
+    border-radius: 999px;
+    padding: 2px 7px;
+    font-size: 10px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: transform 150ms;
+  }
+
+  .xfer-pill:hover {
+    transform: scale(1.1);
+  }
+
+  .tt-mini-btn {
+    border: 1px solid var(--md-outline-variant);
+    background: var(--md-surface-low);
+    color: var(--md-on-surface-variant);
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .tt-mini-btn:hover {
+    background: var(--md-primary-container);
+    color: var(--md-on-primary-container);
+    border-color: transparent;
+  }
+
+  .loop-cap {
+    align-self: center;
+    margin-left: 32px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--md-primary-container);
+    color: var(--md-on-primary-container);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 767px) {
+    .line-tile-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .lx-grid-body {
+      padding: 14px;
+    }
+
+    .axis-stage {
+      padding: 12px;
+    }
+  }
+</style>

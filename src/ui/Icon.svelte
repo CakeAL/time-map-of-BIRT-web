@@ -18,7 +18,8 @@
     | 'walk'
     | 'arrow_right'
     | 'timer'
-    | 'gps';
+    | 'gps'
+    | 'lines';
 
   interface Props {
     name: IconName;
@@ -72,6 +73,8 @@
     <path d="M13.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3C14.8 12 16.8 13 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6a2.15 2.15 0 0 0-1.7-1c-.3 0-.5.1-.8.1L6 8.3V13h2V9.6l1.8-.7z" />
   {:else if name === 'arrow_right'}
     <path d="M10 17l5-5-5-5v10z" />
+  {:else if name === 'lines'}
+    <path d="M4 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm5 1h11v2H9V7zm-5 5a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm5 1h11v2H9v-2zm-5 5a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm5 1h11v2H9v-2z" />
   {/if}
 </svg>
 
