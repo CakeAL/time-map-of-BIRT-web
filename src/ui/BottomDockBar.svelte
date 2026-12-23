@@ -123,8 +123,8 @@
         onclick={() => (appState.showLegendDialog = true)}
         title="查看图例示意、注意事项与版本信息"
       >
-        <span class="brand-title">北京轨道交通时间图</span>
-        <span class="brand-sub tabular-nums">Time Map of BIRT · v2.1.2612.1</span>
+        <span class="brand-title">北京轨道交通<span class="brand-warm">时间图</span></span>
+        <span class="brand-sub tabular-nums"><span class="brand-warm">Time</span> Map of BIRT · v2.1.2612.1</span>
       </button>
 
       <!-- Mutually Exclusive M3 Segmented Control (区间用时 ⊕ 实时车辆) + Live Clock Deck -->
@@ -412,14 +412,18 @@
     font-size: 17px;
     font-weight: 700;
     letter-spacing: 0.6px;
-    color: #ffffff;
+    color: #ebf3f8;
     line-height: 1.1;
     white-space: nowrap;
   }
 
+  .brand-warm {
+    color: #faebd9;
+  }
+
   .brand-sub {
     font-size: 10px;
-    color: rgba(206, 222, 255, 0.72);
+    color: #e7f1f9;
     line-height: 1;
     white-space: nowrap;
   }

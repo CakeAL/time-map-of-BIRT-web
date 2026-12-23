@@ -26,12 +26,53 @@
         </div>
         <img src="./favicon.svg" alt="BIRT 徽标" class="hero-seal" />
         <div class="hero-right">
-          <div>
-            <h2>北京轨道交通时间图</h2>
-            <p class="hero-sub">Time Map of Beijing Internal Railway Transit · v2.1.2612.1</p>
-            <p class="hero-credit">
-              用时仅供参考，请预留出充足的时间以免耽误您的行程 · 原作者：@西直门城楼 · CC BY-NC-SA 4.0
-            </p>
+          <div class="hero-info">
+            <h2>北京轨道交通<span class="title-warm">时间图</span></h2>
+            <div class="hero-sub-row">
+              <p class="hero-sub">
+                <span class="title-warm">Time</span> Map of Beijing Internal Railway Transit
+              </p>
+              <span class="hero-ver">v2.1.2612.1</span>
+            </div>
+            <div class="hero-divider"></div>
+            <div class="hero-disclaimer-row">
+              <span class="hero-credit">用时仅供参考，请预留出充足的时间以免耽误您的行程</span>
+              <span class="hero-license">CC BY-NC-SA 4.0</span>
+            </div>
+            <div class="hero-credits-row">
+              <span class="credit-group">
+                原作者：<a
+                  class="hero-link"
+                  href="https://space.bilibili.com/54041288"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >@西直门城楼<span class="link-arrow" aria-hidden="true">↗</span></a>
+              </span>
+              <span class="credit-group">
+                Web版制作：<a
+                  class="hero-link"
+                  href="https://space.bilibili.com/13161874"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >我后面有块蛋糕<span class="link-arrow" aria-hidden="true">↗</span></a>
+              </span>
+              <a
+                class="hero-link github-link"
+                href="https://github.com/CakeAL/time-map-of-BIRT-web"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="GitHub 仓库"
+              >
+                <svg viewBox="0 0 16 16" class="gh-icon" aria-hidden="true">
+                  <path
+                    fill="currentColor"
+                    d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
+                  />
+                </svg>
+                <span>GitHub</span>
+                <span class="link-arrow" aria-hidden="true">↗</span>
+              </a>
+            </div>
           </div>
           <button class="hero-close" onclick={close} aria-label="关闭">
             <Icon name="close" size={20} />
@@ -256,36 +297,168 @@
 
   .hero-right {
     flex: 1;
+    min-width: 0;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    padding: 16px 18px 16px 36px;
+    padding: 15px 18px 14px 36px;
     gap: 12px;
+  }
+
+  .hero-info {
+    flex: 1;
+    min-width: 0;
   }
 
   .hero-right h2 {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 26px;
+    font-size: 27px;
     font-weight: 400;
     letter-spacing: 1px;
-    color: #ffffff;
+    color: #ebf3f8;
     line-height: 1.1;
   }
 
+  .title-warm {
+    color: #faebd9;
+  }
+
+  .hero-sub-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    margin-top: 4px;
+  }
+
   .hero-sub {
-    margin: 4px 0 3px;
+    margin: 0;
     font-family: var(--font-display);
-    font-size: 13px;
-    color: #cfe0ff;
+    font-size: 13.5px;
+    color: #e7f1f9;
     letter-spacing: 0.3px;
   }
 
-  .hero-credit {
+  .hero-ver {
+    font-family: var(--font-display);
+    font-size: 13px;
+    color: #e7f1f9;
+    letter-spacing: 0.3px;
+    white-space: nowrap;
+  }
+
+  .hero-divider {
+    height: 1px;
+    width: 100%;
+    margin: 6px 0 5px;
+    background: rgba(231, 241, 249, 0.72);
+  }
+
+  .hero-disclaimer-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+  }
+
+  .hero-credit,
+  .hero-license {
     margin: 0;
     font-family: var(--font-display);
+    font-size: 12px;
+    color: #cedbec;
+    letter-spacing: 0.25px;
+  }
+
+  .hero-license {
+    white-space: nowrap;
+  }
+
+  .hero-credits-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    margin-top: 7px;
+    font-family: var(--font-display);
+    font-size: 12px;
+    color: #cedbec;
+  }
+
+  .credit-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    white-space: nowrap;
+  }
+
+  .hero-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: rgba(125, 211, 252, 0.14);
+    border: 1px solid rgba(125, 211, 252, 0.44);
+    color: #7dd3fc;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2px;
+    text-decoration-color: rgba(125, 211, 252, 0.65);
+    font-family: var(--font-sans);
     font-size: 11.5px;
-    color: rgba(214, 228, 255, 0.78);
+    font-weight: 600;
+    line-height: 1.5;
+    cursor: pointer;
+    transition:
+      background 160ms var(--m3-easing-standard),
+      border-color 160ms,
+      color 160ms,
+      transform 140ms;
+  }
+
+  .hero-link:hover {
+    background: rgba(125, 211, 252, 0.26);
+    border-color: #7dd3fc;
+    color: #e0f2fe;
+    text-decoration-color: #e0f2fe;
+    transform: translateY(-1px);
+  }
+
+  .hero-link:focus-visible {
+    outline: 2px solid #7dd3fc;
+    outline-offset: 2px;
+  }
+
+  .link-arrow {
+    font-size: 10.5px;
+    opacity: 0.9;
+    text-decoration: none;
+    display: inline-block;
+  }
+
+  .github-link {
+    text-decoration: none;
+    gap: 4px;
+    padding: 1px 9px;
+    background: rgba(235, 243, 248, 0.12);
+    border-color: rgba(235, 243, 248, 0.38);
+    color: #ebf3f8;
+  }
+
+  .github-link:hover {
+    background: rgba(235, 243, 248, 0.24);
+    border-color: #ffffff;
+    color: #ffffff;
+  }
+
+  .gh-icon {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
   }
 
   .hero-close {
@@ -478,6 +651,19 @@
 
     .hero-right h2 {
       font-size: 20px;
+    }
+
+    .hero-sub {
+      font-size: 12px;
+    }
+
+    .hero-credits-row {
+      gap: 5px 8px;
+    }
+
+    .hero-link {
+      font-size: 11px;
+      padding: 2px 7px;
     }
 
     .dialog-body {
