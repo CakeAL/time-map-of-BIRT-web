@@ -196,7 +196,12 @@
 
   const nextDep = $derived.by(() => {
     const now = appState.clockSec;
-    return departures.find((d) => d.departSec >= now) ?? departures[0] ?? null;
+    return (
+      departures.find((d) => !d.isTerminusOnly && d.departSec >= now) ??
+      departures.find((d) => !d.isTerminusOnly) ??
+      departures[0] ??
+      null
+    );
   });
 
   const nextDiffMin = $derived(
@@ -213,6 +218,7 @@
       ringColor: string | null;
       isExpress: boolean;
       isThrough: boolean;
+      isDepotSolid: boolean;
       hasLayover: boolean;
       title: string;
     }>;
@@ -241,23 +247,28 @@
             .map((id) => net.stations[id]?.name)
             .filter(Boolean);
           const notes: string[] = [];
-          if (dep.isThrough) notes.push(`${dep.planName || '跨线车'} · 直通终到 ${withStationSuffix(termName)}`);
-          else if (dep.isShortTurn) notes.push(`终到 ${withStationSuffix(termName)}`);
-          else if (dep.isLoop) notes.push('全程环行');
+          if (dep.isTerminusOnly) notes.push(`终点站 ${withStationSuffix(termName)}（本站清客回库）`);
+          else if (dep.isThrough) notes.push(`${dep.planName || '跨线车'} · 直通终到 ${withStationSuffix(termName)}`);
+          else if (dep.isShortTurn) notes.push(`区间/回库 · 终到 ${withStationSuffix(termName)}`);
+          else if (dep.isLoop) notes.push('全程环行（循环车）');
           else notes.push(`全程（终到 ${withStationSuffix(termName)}）`);
           if (dep.isExpress && skipNames.length > 0) {
             notes.push(`大站快车 · 不停靠 ${skipNames.join('、')}`);
           }
           if (hasLayover) notes.push(`列车在${formatLayoverText(dep.stoppingTimes)}`);
+          const isDepotSolid = Boolean(dep.isTerminusOnly);
           return {
             dep,
             mm,
-            isNext: dep.tripIndex === nextTripIdx,
-            ringColor: dep.isThrough
-              ? '#9333ea'
-              : (legend?.color ?? (dep.isExpress ? EXPRESS_COLOR : null)),
+            isNext: dep.tripIndex === nextTripIdx && !dep.isTerminusOnly,
+            ringColor: isDepotSolid
+              ? '#0284c7'
+              : dep.isThrough
+                ? '#9333ea'
+                : (legend?.color ?? (dep.isExpress ? EXPRESS_COLOR : null)),
             isExpress: dep.isExpress,
             isThrough: Boolean(dep.isThrough),
+            isDepotSolid,
             hasLayover,
             title: `${formatClockHM(dep.departSec)} · ${notes.join(' · ')} — 点击追踪`,
           };
@@ -454,7 +465,9 @@
                       class={[
                         'min-btn tabular-nums',
                         {
-                          'has-ring': item.ringColor !== null && !item.isExpress && !item.isThrough,
+                          'has-ring':
+                            item.ringColor !== null && !item.isExpress && !item.isThrough && !item.isDepotSolid,
+                          'is-depot-solid': item.isDepotSolid,
                           'is-through': item.isThrough,
                           'is-express': item.isExpress,
                           'has-layover': item.hasLayover,
@@ -485,10 +498,24 @@
             <div class="legend-rings">
               {#each [...shortTurnLegend.values()] as entry (entry.terminusId)}
                 <span class="ring-legend-item">
-                  <span class="legend-circle" style:border-color={entry.color}></span>
-                  <span>终到 <strong>{withStationSuffix(entry.name)}</strong></span>
+                  <span
+                    class={[
+                      'legend-circle',
+                      { 'depot-solid': activeLine?.isLoop && entry.terminusId === station?.id },
+                    ]}
+                    style:border-color={activeLine?.isLoop && entry.terminusId === station?.id ? '#0284c7' : entry.color}
+                  ></span>
+                  <span>
+                    终到 <strong>{withStationSuffix(entry.name)}</strong>{#if activeLine?.isLoop && entry.terminusId === station?.id}（清客回库）{/if}
+                  </span>
                 </span>
               {/each}
+              {#if activeLine?.isLoop}
+                <span class="ring-legend-item">
+                  <span class="legend-plain-sample">06</span>
+                  <span>无圈 = <strong>全程环行（循环车）</strong></span>
+                </span>
+              {/if}
               {#each throughLegends as th (th.terminusId)}
                 <span class="ring-legend-item">
                   <span class="legend-circle through"></span>
@@ -905,6 +932,29 @@
   .min-btn.has-ring {
     border-color: var(--ring-col);
     font-weight: 700;
+  }
+
+  /* Official Beijing Subway Timetable Style: Solid Sky-Blue Circle for Loop Depot Return at Home Station */
+  .min-btn.is-depot-solid {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+    font-weight: 800;
+  }
+
+  .legend-circle.depot-solid {
+    background: #0284c7;
+    border-color: #0284c7;
+  }
+
+  .legend-plain-sample {
+    font-family: var(--font-num);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--md-surface-highest);
+    color: var(--md-on-surface);
   }
 
   /* Official Beijing Subway Timetable Style: Solid Purple Filled Circle for 房-9跨线车! */

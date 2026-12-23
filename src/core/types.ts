@@ -148,6 +148,8 @@ export interface StationDeparture {
   isExpress: boolean;
   isLoop: boolean;
   isThrough?: boolean;
+  /** True for loop-line depot-return arrival entries shown on official Beijing Subway station posters (e.g. 西直门回库车 at 西直门) */
+  isTerminusOnly?: boolean;
   terminusStationId: number;
   planName: string;
   trainNo?: string;

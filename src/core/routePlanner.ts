@@ -545,28 +545,52 @@ export class RoutePlanner {
         else hi = mid;
       }
 
-      // Check up to 16 upcoming departures in this direction
-      for (let k = lo; k < Math.min(deps.length, lo + 16); k++) {
+      // Check up to 24 upcoming departures in this direction
+      for (let k = lo; k < Math.min(deps.length, lo + 24); k++) {
         const dep = deps[k];
+        // Never board a loop-line depot-return arrival entry (clearing passengers at depot!)
+        if (dep.isTerminusOnly) continue;
         const pat = tt.patterns[dep.patternId];
         const stIds = pat.stationIds;
         const boardIdx = stIds.indexOf(boardSt);
         if (boardIdx < 0 || boardIdx + 1 >= stIds.length) continue;
 
-        // Verify direction matches (either immediate next stop or alightSt appears strictly after boardIdx)
-        const alightIdx = stIds.indexOf(alightSt, boardIdx + 1);
-        if (alightIdx < 0) continue;
         // Skip express trains that do NOT stop at alightSt!
-        if (pat.skipStationIds?.includes(alightSt)) continue;
-        // On loop lines, ensure we travel the shorter intended direction (matching legStops[1])
-        if (pat.isLoop && stIds[boardIdx + 1] !== nextSt && alightIdx - boardIdx > legStops.length + 3) {
-          continue;
-        }
+        if (pat.skipSet?.has(alightSt) || pat.skipStationIds?.includes(alightSt)) continue;
+
+        // Ensure the trip departs in the intended direction (guards against wrong-way short-turn
+        // trips on loop lines and wrong-way loop paths!)
+        if (!pat.isExpress && stIds[boardIdx + 1] !== nextSt) continue;
 
         const off = tt.tripStopOffset[dep.tripIndex];
         const startSec = tt.tripStartSec[dep.tripIndex];
         const departSec = startSec + tt.stopRelSec[off + boardIdx];
-        const arriveSec = startSec + tt.stopRelSec[off + alightIdx];
+        let arriveSec = -1;
+
+        const alightIdx = stIds.indexOf(alightSt, boardIdx + 1);
+        if (alightIdx >= 0) {
+          if (pat.isExpress && alightIdx - boardIdx > legStops.length + 3) continue;
+          arriveSec = startSec + tt.stopRelSec[off + alightIdx];
+        } else if (pat.isLoop && stIds[0] === stIds[stIds.length - 1]) {
+          // Seamless loop seam wrap (e.g. M2 内环 西直门[17] -> 积水潭[0] -> 东直门[4]!):
+          // Verify next lap does not terminate early before reaching wrapIdx!
+          const wrapIdx = stIds.indexOf(alightSt);
+          if (wrapIdx < 0 || wrapIdx >= boardIdx) continue;
+          if (
+            pat.loopCutoffStopIdx !== undefined &&
+            boardIdx >= pat.loopCutoffStopIdx &&
+            pat.loopNextTerminusId !== undefined
+          ) {
+            const nextTermIdx = stIds.indexOf(pat.loopNextTerminusId);
+            if (nextTermIdx >= 0 && wrapIdx > nextTermIdx) continue;
+          }
+          const toSeamSec = tt.stopRelSec[off + stIds.length - 1] - tt.stopRelSec[off + boardIdx];
+          const fromSeamSec = tt.stopRelSec[off + wrapIdx];
+          arriveSec = departSec + toSeamSec + fromSeamSec;
+        } else {
+          continue;
+        }
+
         const waitSec = Math.max(0, departSec - readyClockSec);
         if (waitSec > 3600) break;
 
@@ -577,10 +601,10 @@ export class RoutePlanner {
             departSec,
             arriveSec,
             waitSec,
-            isShortTurn: pat.isShortTurn,
+            isShortTurn: dep.isShortTurn,
             isExpress: pat.isExpress,
             trainNo: pat.trainNo,
-            terminusStationId: pat.terminusStationId,
+            terminusStationId: dep.terminusStationId,
           };
         }
         break; // Earliest valid trip in this direction found

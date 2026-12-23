@@ -293,7 +293,26 @@ describe('Beijing Rail Time Map core invariants', () => {
     expect(fang9OnLine9?.isThrough).toBe(true);
     expect(fang9OnLine9?.lineCode).toBe('M25'); // Keeps Fangshan orange rolling stock on Line 9!
 
-    // Loop train seamless continuation (M2 / M10 never freezes after 1 lap!)
+    // Loop train seamless continuation + loop seam route planning (西直门 -> 积水潭 -> 东直门 at 20:45!)
+    const xizhimen = net.stations.find((s) => s.name === '西直门')!;
+    const dongzhimen = net.stations.find((s) => s.name === '东直门')!;
+    const xzmInner19 =
+      weekdayTt.stationIndex
+        .get(xizhimen.id)
+        ?.get('M2')
+        ?.get('内环')
+        ?.filter((d) => d.departSec >= 19 * 3600 && d.departSec < 20 * 3600) ?? [];
+    // Official Beijing Subway Xizhimen Inner Loop 19:00..19:58 MUST include depot-return blue-circle 19:00/19:09/19:20/19:44!
+    const depotMins19 = xzmInner19.filter((d) => d.isShortTurn).map((d) => Math.floor((d.departSec % 3600) / 60));
+    expect(depotMins19).toEqual(expect.arrayContaining([0, 9, 20, 44]));
+
+    const loopPlanner = new RoutePlanner(net);
+    const xzmToDzm = loopPlanner.planRoutes(xizhimen.id, dongzhimen.id, weekdayTt, 20 * 3600 + 45 * 60);
+    expect(xzmToDzm[0].legs[0].lineCode).toBe('M2');
+    expect(xzmToDzm[0].legs[0].direction).toBe('内环');
+    expect(xzmToDzm[0].legs[0].stopCount).toBe(5);
+    expect(xzmToDzm[0].totalWaitSec).toBeLessThanOrEqual(10 * 60); // Boards 20:49 inner loop (wait 4 min, NOT 39 min outer loop!)
+
     const m2LoopTrip = Array.from({ length: weekdayTt.tripCount }, (_, i) => i).find(
       (i) => weekdayTt.patterns[weekdayTt.tripPatternId[i]].lineCode === 'M2' &&
         weekdayTt.patterns[weekdayTt.tripPatternId[i]].isLoop &&
@@ -351,5 +370,17 @@ describe('Beijing Rail Time Map core invariants', () => {
     expect(plans2.length).toBeGreaterThanOrEqual(1);
     expect(plans2[0].segments.some((s) => s.kind === 'transfer')).toBe(true);
     expect(plans2[0].totalDistanceMeters).toBeGreaterThan(6000);
+
+    // Regression: 西直门 -> 东直门 at 19:55 must take 5-stop inner loop (16 min) and never bind
+    // wrong-way outer-loop short-turn pat#24 (区间→积水潭, 候车39分, 20:35-21:08)
+    const dongzhimen = net.stations.find((s) => s.name === '东直门')!;
+    const jishuitan = net.stations.find((s) => s.name === '积水潭')!;
+    const loopPlans = planner.planRoutes(xizhimen.id, dongzhimen.id, weekdayTt, 19 * 3600 + 55 * 60);
+    expect(loopPlans[0].legs[0].lineCode).toBe('M2');
+    expect(loopPlans[0].legs[0].stopCount).toBe(5);
+    expect(loopPlans[0].totalDurationSec).toBe(16 * 60);
+    expect(loopPlans[0].legs[0].direction).not.toBe('外环');
+    expect(loopPlans[0].totalWaitSec).toBeLessThan(1200);
+    expect(loopPlans[0].legs[0].isShortTurn && loopPlans[0].legs[0].terminusStationId === jishuitan.id).toBeFalsy();
   });
 });

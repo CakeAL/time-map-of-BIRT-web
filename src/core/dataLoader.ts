@@ -185,7 +185,12 @@ export function decodeTimetableBinary(
 
     // Index departures for every non-terminus, non-skipped stop (matches official Beijing Subway station timetables!)
     const skipSet = pat.skipSet ?? null;
-    const lastDepIdx = stLen - 1;
+    const isLoopDepotReturn =
+      !pat.isLoop &&
+      pat.isShortTurn &&
+      (pat.lineCode === 'M2' || pat.lineCode === 'M10') &&
+      pat.planName.includes('回库');
+    const lastDepIdx = isLoopDepotReturn ? stLen : stLen - 1;
     const splitIdx = pat.isThrough && pat.throughSplitIdx !== undefined ? pat.throughSplitIdx : -1;
     for (let s = 0; s < lastDepIdx; s++) {
       const stId = pat.stationIds[s];
@@ -215,6 +220,7 @@ export function decodeTimetableBinary(
         pat.loopCutoffStopIdx !== undefined &&
         pat.loopNextTerminusId !== undefined &&
         s >= pat.loopCutoffStopIdx;
+      const isTerminusOnly = isLoopDepotReturn && s === stLen - 1;
       list.push({
         tripIndex: i,
         patternId: pid,
@@ -223,6 +229,7 @@ export function decodeTimetableBinary(
         isExpress: pat.isExpress,
         isLoop: hitsLoopCutoff ? false : pat.isLoop,
         isThrough: pat.isThrough,
+        ...(isTerminusOnly ? { isTerminusOnly: true } : {}),
         terminusStationId: hitsLoopCutoff ? pat.loopNextTerminusId! : pat.terminusStationId,
         planName: pat.planName,
         trainNo: pat.trainNo,
