@@ -162,12 +162,16 @@
     return [...map.values()];
   });
 
+  function withStationSuffix(name: string): string {
+    return name.endsWith('站') ? name : `${name}站`;
+  }
+
   function formatLayoverText(stMap?: Record<number, number>): string {
     if (!stMap) return '';
     const parts: string[] = [];
     for (const [sidStr, mins] of Object.entries(stMap)) {
       const name = net.stations[Number(sidStr)]?.name;
-      if (name && mins > 0) parts.push(`${name}站预计停留${mins}分钟`);
+      if (name && mins > 0) parts.push(`${withStationSuffix(name)}预计停留${mins}分钟`);
     }
     return parts.join('、');
   }
@@ -218,9 +222,9 @@
             .map((id) => net.stations[id]?.name)
             .filter(Boolean);
           const notes: string[] = [];
-          if (dep.isShortTurn) notes.push(`终到 ${termName}站`);
+          if (dep.isShortTurn) notes.push(`终到 ${withStationSuffix(termName)}`);
           else if (dep.isLoop) notes.push('全程环行');
-          else notes.push(`全程（终到 ${termName}站）`);
+          else notes.push(`全程（终到 ${withStationSuffix(termName)}）`);
           if (dep.isExpress && skipNames.length > 0) {
             notes.push(`大站快车 · 不停靠 ${skipNames.join('、')}`);
           }
@@ -276,7 +280,7 @@
             <div class="line-emblem tabular-nums">{activeLine.shortName}</div>
           {/if}
           <div class="hero-titles">
-            <h3>{station ? `${station.name}站 · 列车时刻表` : '车站列车时刻表'}</h3>
+            <h3>{station ? `${withStationSuffix(station.name)} · 列车时刻表` : '车站列车时刻表'}</h3>
             {#if station?.enName}
               <span class="hero-en">{station.enName}{activeLine ? ` · ${activeLine.name}` : ''}</span>
             {/if}
@@ -298,14 +302,27 @@
           />
         </div>
         <div class="cal-switch" role="group" aria-label="日期类型">
-          <button
-            class={['cal-btn', { active: appState.calendar === 'weekday' }]}
-            onclick={() => (appState.calendar = 'weekday')}
-          >工作日</button>
-          <button
-            class={['cal-btn', { active: appState.calendar === 'weekend' }]}
-            onclick={() => (appState.calendar = 'weekend')}
-          >双休日</button>
+          {#if selectedLineCode === 'SR_S1' || selectedLineCode === 'SR_S5' || selectedLineCode === 'SR_S6'}
+            <span class="cal-daily-pill">每日</span>
+          {:else if selectedLineCode === 'SR_S2'}
+            <button
+              class={['cal-btn', { active: appState.calendar === 'weekday' }]}
+              onclick={() => (appState.calendar = 'weekday')}
+            >周二至周四</button>
+            <button
+              class={['cal-btn', { active: appState.calendar === 'weekend' }]}
+              onclick={() => (appState.calendar = 'weekend')}
+            >周五至周一及节假日</button>
+          {:else}
+            <button
+              class={['cal-btn', { active: appState.calendar === 'weekday' }]}
+              onclick={() => (appState.calendar = 'weekday')}
+            >工作日</button>
+            <button
+              class={['cal-btn', { active: appState.calendar === 'weekend' }]}
+              onclick={() => (appState.calendar = 'weekend')}
+            >双休日</button>
+          {/if}
         </div>
       </div>
 
@@ -368,6 +385,9 @@
               <span class="next-cd tabular-nums">
                 {nextDep.departSec >= appState.clockSec ? `${nextDiffMin} 分钟后` : '明日首班'}
               </span>
+              {#if nextDep.trainNo}
+                <span class="status-pill full tabular-nums">{nextDep.trainNo}次</span>
+              {/if}
               {#if nextDep.isShortTurn}
                 <span class="status-pill short">
                   区间/回库 · 终到 {net.stations[nextDep.terminusStationId]?.name}
@@ -410,6 +430,7 @@
                           'has-ring': item.ringColor !== null && !item.isExpress,
                           'is-express': item.isExpress,
                           'has-layover': item.hasLayover,
+                          'has-train-no': Boolean(item.dep.trainNo),
                           'is-next': item.isNext,
                         },
                       ]}
@@ -418,7 +439,10 @@
                       onclick={() => pickTrain(item.dep)}
                       title={item.title}
                     >
-                      {item.mm}
+                      {#if item.dep.trainNo}
+                        <span class="tno-tag">{item.dep.trainNo}</span>
+                      {/if}
+                      <span>{item.mm}</span>
                     </button>
                   {/each}
                 </div>
@@ -434,7 +458,7 @@
               {#each [...shortTurnLegend.values()] as entry (entry.terminusId)}
                 <span class="ring-legend-item">
                   <span class="legend-circle" style:border-color={entry.color}></span>
-                  <span>终到 <strong>{entry.name}站</strong></span>
+                  <span>终到 <strong>{withStationSuffix(entry.name)}</strong></span>
                 </span>
               {/each}
               {#each expressLegends as exp, eIdx (eIdx)}
@@ -448,7 +472,7 @@
               {#each layoverLegends as lay, lIdx (lIdx)}
                 <span class="ring-legend-item">
                   <span class="legend-dashed-box" style:border-color={LAYOVER_COLOR}></span>
-                  <span>列车在<strong>{lay.stationName}站</strong>预计停留 {lay.minutes} 分钟</span>
+                  <span>列车在<strong>{withStationSuffix(lay.stationName)}</strong>预计停留 {lay.minutes} 分钟</span>
                 </span>
               {/each}
             </div>
@@ -611,6 +635,18 @@
   .cal-btn.active {
     background: var(--md-primary);
     color: var(--md-on-primary);
+  }
+
+  .cal-daily-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 7px 14px;
+    border-radius: 999px;
+    background: var(--md-primary);
+    color: var(--md-on-primary);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
   }
 
   .st-picker-list {
@@ -871,6 +907,37 @@
   }
 
   /* Clean Compact Bottom Legend Bar */
+  .min-btn.has-train-no {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    height: 28px;
+    padding: 0 10px;
+    gap: 5px;
+    border-radius: 999px;
+    background: var(--md-surface-highest);
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .min-btn.has-train-no.is-next {
+    background: var(--md-primary);
+    color: var(--md-on-primary);
+  }
+
+  .tno-tag {
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--md-primary);
+  }
+
+  .min-btn.is-next .tno-tag {
+    color: var(--md-on-primary);
+    opacity: 0.92;
+  }
+
   .tt-footer {
     padding: 12px 18px 16px;
     display: flex;

@@ -43,13 +43,6 @@ function stripRasterBackgrounds(svg: string): string {
   return out;
 }
 
-function sliceVectorSvg(cleanVectorSvg: string, vx: number, vy: number, vw: number, vh: number): string {
-  return cleanVectorSvg.replace(
-    /<svg([^>]*?)width="[^"]+"([^>]*?)height="[^"]+"([^>]*?)viewBox="[^"]+"/,
-    `<svg$1viewBox="${vx} ${vy} ${vw} ${vh}"`,
-  );
-}
-
 function main() {
   const raw = fs.readFileSync('source/BJMINI.ai');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'birt-brand-'));
@@ -129,26 +122,258 @@ function main() {
       console.log(`[brand] public/assets/beijing-calligraphy.svg (${(bjSvg.length / 1024).toFixed(1)} KB)`);
     }
 
-    // 2b. Authentic Left Light Blue-Grey Lattice (source-32) & Right Deep-Indigo Lattice (source-15) -> crisp WebP
-    const extractImageWebp = (sourceId: string, outWebp: string) => {
+    // 2b. Authentic Left Light Blue-Grey Lattice (source-32) & Right Deep-Indigo Lattice (source-15)
+    // Apply the EXACT OCG 93 Illustrator compositing masks measured from BJMINI.ai:
+    //   - Left light lattice (mask-2): 0.30 opacity over pure white (#FFFFFF) -> soft pastel ice-blue & lavender
+    //   - Right dark lattice (mask-0): 0.50 opacity over pure black (#000000) -> rich nocturnal navy (#0C1F4A)
+    // Crop borderless periodic interior tiles (exact 2x2 periods: 172x170 light, 172x174 dark)
+    // with 4px toroidal edge cross-blend so CSS background-repeat: repeat is 100% seamless in X & Y!
+    const extractSeamlessLatticeWebp = (
+      sourceId: string,
+      outWebp: string,
+      cropX: number,
+      cropY: number,
+      tileW: number,
+      tileH: number,
+      alpha: number,
+      baseRgb: [number, number, number],
+    ) => {
       const re = new RegExp(`<image id="${sourceId}"[^>]*xlink:href="data:image/png;base64,([^"]+)"`);
       const m = mc0.match(re);
       if (!m) throw new Error(`Could not find ${sourceId} in OCG 93`);
-      const pngPath = path.join(tmpDir, `${sourceId}.png`);
-      fs.writeFileSync(pngPath, Buffer.from(m[1], 'base64'));
-      execFileSync('cwebp', ['-q', '92', '-m', '6', pngPath, '-o', outWebp], { stdio: 'pipe' });
-      const sz = fs.statSync(outWebp).size;
-      console.log(`[brand] ${outWebp} (${(sz / 1024).toFixed(1)} KB)`);
-    };
-    extractImageWebp('source-32', 'public/assets/lattice-light.webp');
-    extractImageWebp('source-15', 'public/assets/lattice-dark.webp');
+      const rawPng = path.join(tmpDir, `${sourceId}_raw.png`);
+      const tilePng = path.join(tmpDir, `${sourceId}_tile.png`);
+      fs.writeFileSync(rawPng, Buffer.from(m[1], 'base64'));
+      // Extract clean interior tile, wrap-blend 4px edge seam seamlessly, AND composite exact OCG 93 alpha over baseRgb!
+      const pyBlend = `
+import subprocess, sys
+raw_png, out_png = sys.argv[1], sys.argv[2]
+cx, cy, tw, th = map(int, sys.argv[3:7])
+alpha = float(sys.argv[7])
+br, bg, bb = map(float, sys.argv[8:11])
+pad = 4
+data = subprocess.check_output([
+    "magick", raw_png, "-crop", f"{tw+pad*2}x{th+pad*2}+{cx-pad}+{cy-pad}", "+repage", "-depth", "8", "ppm:-"
+])
+i = 0; toks = []
+while len(toks) < 4:
+    while data[i] in b" \\t\\r\\n": i += 1
+    j = i
+    while data[j] not in b" \\t\\r\\n": j += 1
+    toks.append(data[i:j].decode()); i = j
+bw, bh = int(toks[1]), int(toks[2])
+pix = data[i+1:]
+def gp(x, y):
+    k = (y * bw + x) * 3
+    return (pix[k], pix[k+1], pix[k+2])
 
-    // 2c. Authentic 12-Item Pure-Vector Legend Grid + 5 Notice Icons directly from OCG 93!
-    // Remove ONLY self-closing raster <image> and <use #source-*> tags so XML stays 100% valid, then crop viewBox.
+out = bytearray(tw * th * 3)
+for y in range(th):
+    for x in range(tw):
+        r, g, b = gp(x + pad, y + pad)
+        if x >= tw - pad:
+            t = (x - (tw - pad) + 1) / (pad + 1)
+            wr, wg, wb = gp(x - tw + pad, y + pad)
+            r = r * (1 - t) + wr * t
+            g = g * (1 - t) + wg * t
+            b = b * (1 - t) + wb * t
+        if y >= th - pad:
+            t = (y - (th - pad) + 1) / (pad + 1)
+            wr, wg, wb = gp(x + pad, y - th + pad)
+            r = r * (1 - t) + wr * t
+            g = g * (1 - t) + wg * t
+            b = b * (1 - t) + wb * t
+        # Exact BJMINI.ai OCG 93 alpha compositing over backdrop rect
+        r = r * alpha + br * (1.0 - alpha)
+        g = g * alpha + bg * (1.0 - alpha)
+        b = b * alpha + bb * (1.0 - alpha)
+        k = (y * tw + x) * 3
+        out[k] = max(0, min(255, int(round(r))))
+        out[k+1] = max(0, min(255, int(round(g))))
+        out[k+2] = max(0, min(255, int(round(b))))
+
+header = f"P6\\n{tw} {th}\\n255\\n".encode()
+p = subprocess.Popen(["magick", "ppm:-", out_png], stdin=subprocess.PIPE)
+p.communicate(header + bytes(out))
+assert p.returncode == 0
+`;
+      execFileSync(
+        'python3',
+        [
+          '-c',
+          pyBlend,
+          rawPng,
+          tilePng,
+          String(cropX),
+          String(cropY),
+          String(tileW),
+          String(tileH),
+          String(alpha),
+          String(baseRgb[0]),
+          String(baseRgb[1]),
+          String(baseRgb[2]),
+        ],
+        { stdio: 'pipe' },
+      );
+      execFileSync('cwebp', ['-q', '94', '-m', '6', tilePng, '-o', outWebp], { stdio: 'pipe' });
+      const sz = fs.statSync(outWebp).size;
+      console.log(`[brand] ${outWebp} (${tileW}x${tileH} OCG93-composited seamless tile, ${(sz / 1024).toFixed(1)} KB)`);
+    };
+    extractSeamlessLatticeWebp('source-32', 'public/assets/lattice-light.webp', 80, 42, 172, 170, 0.30, [255, 255, 255]);
+    extractSeamlessLatticeWebp('source-15', 'public/assets/lattice-dark.webp', 80, 40, 172, 174, 0.50, [0, 0, 0]);
+
+    // 2c. Extract 12 INDIVIDUAL Pure-Vector Legend Icon SVGs directly from OCG 93
+    // Prune each SVG at XML level to keep ONLY paths/uses inside its crop box + referenced <defs> (shrinks 604 KB -> ~4 KB each!)
     const pureVecMc0 = stripRasterBackgrounds(mc0);
-    const legendGridSvg = sliceVectorSvg(pureVecMc0, 770, 2167, 364, 108);
-    fs.writeFileSync('public/assets/legend-orig-grid.svg', legendGridSvg, 'utf8');
-    console.log(`[brand] public/assets/legend-orig-grid.svg (${(legendGridSvg.length / 1024).toFixed(1)} KB)`);
+    const pureMc0Path = path.join(tmpDir, 'mc0_pure.svg');
+    fs.writeFileSync(pureMc0Path, pureVecMc0, 'utf8');
+    const legendIconBoxes: Array<[number, number, number, number, number]> = [
+      // [index, vx, vy, vw, vh]
+      [1, 780, 2173, 48, 25],   // 地铁线路
+      [2, 838, 2173, 48, 25],   // 地铁车站
+      [3, 895, 2173, 48, 25],   // 临近火车站的地铁车站
+      [4, 952, 2168, 49, 34],   // 地铁换乘车站
+      [5, 1010, 2173, 48, 25],  // 市郊铁路线路
+      [6, 1067, 2170, 48, 30],  // 快捷标识及其对应的标靶
+      [7, 780, 2221, 48, 34],   // 区间用时
+      [8, 838, 2225, 48, 30],   // 换乘时间长的地铁换乘站
+      [9, 894, 2223, 51, 44],   // 地铁出站换乘及其用时 (full diagonal pair y=2225..2266)
+      [10, 952, 2225, 51, 30],  // 特定线路间长换乘的地铁换乘站
+      [11, 1010, 2227, 48, 28], // 市郊铁路车站
+      [12, 1067, 2227, 48, 28], // 凑整快捷标识及其对应的标靶
+    ];
+    const pyPrune = `
+import xml.etree.ElementTree as ET, re, sys, json
+
+src_path = sys.argv[1]
+boxes = json.loads(sys.argv[2])
+SVG_NS = "http://www.w3.org/2000/svg"
+XLINK_NS = "http://www.w3.org/1999/xlink"
+ET.register_namespace("", SVG_NS)
+ET.register_namespace("xlink", XLINK_NS)
+
+tree = ET.parse(src_path)
+root = tree.getroot()
+defs = root.find(f"{{{SVG_NS}}}defs")
+
+# Map every id inside <defs> to its XML element (handling <g><g id="glyph-..."></g></g> too)
+id_to_def = {}
+if defs is not None:
+    for el in defs.iter():
+        eid = el.attrib.get("id")
+        if eid:
+            id_to_def[eid] = el
+
+def parse_matrix(tf):
+    if not tf:
+        return (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    m = re.search(r"matrix\\(([^)]+)\\)", tf)
+    if not m:
+        return (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    vals = [float(v) for v in re.split(r"[,\\s]+", m.group(1).strip())]
+    return tuple(vals[:6])
+
+def mul_mat(m1, m2):
+    a1,b1,c1,d1,e1,f1 = m1
+    a2,b2,c2,d2,e2,f2 = m2
+    return (a1*a2+c1*b2, b1*a2+d1*b2, a1*c2+c1*d2, b1*c2+d1*d2, a1*e2+c1*f2+e1, b1*e2+d1*f2+f1)
+
+def apply_pt(m, x, y):
+    return (m[0]*x + m[2]*y + m[4], m[1]*x + m[3]*y + m[5])
+
+def elem_bbox(el, parent_m):
+    tag = el.tag.split("}")[-1]
+    m = mul_mat(parent_m, parse_matrix(el.attrib.get("transform", "")))
+    xs, ys = [], []
+    if tag == "path":
+        d = el.attrib.get("d", "")
+        nums = [float(n) for n in re.findall(r"-?\\d*\\.?\\d+(?:e[-+]?\\d+)?", d)]
+        for i in range(0, len(nums) - 1, 2):
+            px, py = apply_pt(m, nums[i], nums[i+1])
+            xs.append(px); ys.append(py)
+    elif tag == "use":
+        ux = float(el.attrib.get("x", "0"))
+        uy = float(el.attrib.get("y", "0"))
+        px, py = apply_pt(m, ux, uy)
+        xs.extend([px - 10, px + 14]); ys.extend([py - 12, py + 6])
+    elif tag == "rect":
+        rx, ry = float(el.attrib.get("x", "0")), float(el.attrib.get("y", "0"))
+        rw, rh = float(el.attrib.get("width", "0")), float(el.attrib.get("height", "0"))
+        for cx, cy in ((rx,ry),(rx+rw,ry),(rx,ry+rh),(rx+rw,ry+rh)):
+            px, py = apply_pt(m, cx, cy)
+            xs.append(px); ys.append(py)
+    else:
+        for ch in el:
+            bb = elem_bbox(ch, m)
+            if bb:
+                xs.extend([bb[0], bb[2]]); ys.extend([bb[1], bb[3]])
+    if not xs:
+        return None
+    return (min(xs), min(ys), max(xs), max(ys))
+
+def collect_refs(el, out_ids):
+    for k, v in el.attrib.items():
+        if k.endswith("href") and v.startswith("#"):
+            out_ids.add(v[1:])
+        for um in re.findall(r"url\\(#([^)]+)\\)", v):
+            out_ids.add(um)
+    for ch in el:
+        collect_refs(ch, out_ids)
+
+top_items = [ch for ch in root if ch.tag != f"{{{SVG_NS}}}defs"]
+item_bboxes = [(ch, elem_bbox(ch, (1,0,0,1,0,0))) for ch in top_items]
+
+for idx, vx, vy, vw, vh in boxes:
+    x0, y0, x1, y1 = vx - 3, vy - 3, vx + vw + 3, vy + vh + 3
+    kept = []
+    for ch, bb in item_bboxes:
+        if not bb:
+            continue
+        # Skip giant page-wide items
+        if (bb[2] - bb[0]) > 140 or (bb[3] - bb[1]) > 120:
+            continue
+        # For icon 9 (出站换乘), skip the "地铁 / 出站换乘 / 及其用时" Chinese label glyphs (glyph-10-*) while keeping the "10" badge (glyph-11-*)!
+        if idx == 9 and ch.tag.endswith("}g"):
+            uses = [u.attrib.get(f"{{{XLINK_NS}}}href", "") for u in ch.iter() if u.tag.endswith("}use")]
+            if uses and all(h.startswith("#glyph-10-") or h.startswith("#glyph-9-") for h in uses):
+                continue
+        # Skip bottom text label rows sitting below icon boxes (y > vy + vh)
+        if ch.tag.endswith("}g") and bb[1] > vy + vh - 3:
+            continue
+        if bb[2] >= x0 and bb[0] <= x1 and bb[3] >= y0 and bb[1] <= y1:
+            kept.append(ch)
+    ref_ids = set()
+    for ch in kept:
+        collect_refs(ch, ref_ids)
+    # Transitive closure over <defs>
+    queue = list(ref_ids)
+    while queue:
+        rid = queue.pop()
+        if rid in id_to_def:
+            sub = set()
+            collect_refs(id_to_def[rid], sub)
+            for s in sub:
+                if s not in ref_ids:
+                    ref_ids.add(s)
+                    queue.append(s)
+    out_svg = ET.Element(f"{{{SVG_NS}}}svg", {"viewBox": f"{vx} {vy} {vw} {vh}"})
+    if ref_ids:
+        out_defs = ET.SubElement(out_svg, f"{{{SVG_NS}}}defs")
+        for rid in sorted(ref_ids):
+            if rid in id_to_def:
+                out_defs.append(id_to_def[rid])
+    for ch in kept:
+        out_svg.append(ch)
+    out_path = f"public/assets/legend-icon-{idx}.svg"
+    ET.ElementTree(out_svg).write(out_path, encoding="utf-8", xml_declaration=True)
+`;
+    execFileSync('python3', ['-c', pyPrune, pureMc0Path, JSON.stringify(legendIconBoxes)], { stdio: 'pipe' });
+    // Remove old monolithic legend-orig-grid.svg if present
+    if (fs.existsSync('public/assets/legend-orig-grid.svg')) {
+      fs.unlinkSync('public/assets/legend-orig-grid.svg');
+    }
+    const sizes = legendIconBoxes.map(([idx]) => `${(fs.statSync(`public/assets/legend-icon-${idx}.svg`).size / 1024).toFixed(1)}KB`);
+    console.log(`[brand] Extracted 12 pruned pure-vector legend SVGs (${sizes.join(', ')})`);
 
     // Extract the 5 authentic Notice icons + header 12-scallop icon as tiny standalone SVGs
     const noticeSlices: Array<[string, number, number, number, number]> = [

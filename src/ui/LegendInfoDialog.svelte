@@ -19,7 +19,7 @@
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.key === 'Escape' && close()}
     >
-      <!-- Authentic Figure 1 Hero Banner with exact BJMINI.ai Lattice + Beijing Calligraphy + BIRT Seal -->
+      <!-- Authentic Figure 1 Hero Banner with seamless BJMINI.ai Lattice + Beijing Calligraphy + BIRT Seal -->
       <div class="hero-banner">
         <div class="hero-left">
           <img src="./assets/beijing-calligraphy.svg" alt="北京" class="hero-bj-svg" />
@@ -39,7 +39,7 @@
         </div>
       </div>
 
-      <!-- Authentic Deep-Indigo Lattice Body faithfully matching BJMINI.ai MC0 -->
+      <!-- Authentic Deep-Indigo Seamless Lattice Body matching BJMINI.ai MC0 -->
       <div class="dialog-body">
         <section class="ai-section">
           <div class="sec-head">
@@ -48,24 +48,82 @@
           </div>
           <div class="sec-divider"></div>
 
-          <!-- Exact 12-item Pure Vector Legend Grid extracted directly from BJMINI.ai MC0 -->
-          <div class="orig-legend-stage">
-            <img
-              src="./assets/legend-orig-grid.svg"
-              alt="原稿 12 项图例示意：地铁线路、地铁车站、临近火车站的地铁车站、地铁换乘车站、市郊铁路线路、快捷标识及其对应的标靶、区间用时、换乘时间长的地铁换乘站、地铁出站换乘及其用时、特定线路间长换乘的地铁换乘站、市郊铁路车站、凑整快捷标识及其对应的标靶"
-              class="orig-legend-svg"
-            />
+          <!-- 12 Independent Pure-Vector Original .ai Legend Icons (sliced directly from OCG 93, floating over deep-indigo lattice) -->
+          <div class="legend-grid">
+            <div class="lg-item">
+              <img src="./assets/legend-icon-1.svg" alt="地铁线路" class="lg-svg" />
+              <span>地铁线路</span>
+            </div>
+            <div class="lg-item">
+              <img src="./assets/legend-icon-2.svg" alt="地铁车站" class="lg-svg" />
+              <span>地铁车站</span>
+            </div>
+            <div class="lg-item">
+              <img src="./assets/legend-icon-3.svg" alt="临近火车站的地铁车站" class="lg-svg" />
+              <span>临近火车站的<br />地铁车站</span>
+            </div>
+            <div class="lg-item">
+              <img src="./assets/legend-icon-4.svg" alt="地铁换乘车站" class="lg-svg" />
+              <span>地铁换乘车站</span>
+            </div>
+            <div class="lg-item">
+              <img src="./assets/legend-icon-5.svg" alt="市郊铁路线路" class="lg-svg" />
+              <span>市郊铁路线路</span>
+            </div>
+            <div class="lg-item">
+              <img src="./assets/legend-icon-6.svg" alt="快捷标识及其对应的标靶" class="lg-svg" />
+              <span>快捷标识<br />及其对应的标靶</span>
+            </div>
+            <div class="lg-item">
+              <img src="./assets/legend-icon-7.svg" alt="区间用时" class="lg-svg" />
+              <span>区间用时</span>
+            </div>
+            <div class="lg-item">
+              <img src="./assets/legend-icon-8.svg" alt="换乘时间长的地铁换乘站" class="lg-svg" />
+              <span>换乘时间长的<br />地铁换乘站</span>
+            </div>
+            <div class="lg-item">
+              <img src="./assets/legend-icon-9.svg" alt="地铁出站换乘及其用时" class="lg-svg" />
+              <span>地铁出站换乘<br />及其用时</span>
+            </div>
+            <div class="lg-item">
+              <img src="./assets/legend-icon-10.svg" alt="特定线路间长换乘的地铁换乘站" class="lg-svg" />
+              <span>特定线路间长换乘<br />的地铁换乘站</span>
+            </div>
+            <div class="lg-item">
+              <img src="./assets/legend-icon-11.svg" alt="市郊铁路车站" class="lg-svg" />
+              <span>市郊铁路车站</span>
+            </div>
+            <div class="lg-item">
+              <img src="./assets/legend-icon-12.svg" alt="凑整快捷标识及其对应的标靶" class="lg-svg" />
+              <span>凑整快捷标识<br />及其对应的标靶</span>
+            </div>
           </div>
 
-          <!-- Web Edition Live Train Legend Strip (matching original indigo aesthetic) -->
+          <!-- Web Edition Live Train Legend Strip (1:1 matching ACTUAL WebGL2 train shader) -->
           <div class="web-extra-legend">
             <div class="extra-chip">
-              <svg viewBox="0 0 42 18"><rect x="6" y="3" width="30" height="12" rx="6" fill="#009B46" stroke="#ffffff" stroke-width="1.6"/><circle cx="30" cy="9" r="2.2" fill="#fffde0"/></svg>
-              <span>实时全程车（在线路上按时刻表实时运行）</span>
+              <svg viewBox="0 0 46 20" aria-hidden="true">
+                <rect x="6" y="4" width="34" height="12" rx="6" fill="#B89031" stroke="#ffffff" stroke-width="1.8" />
+                <circle cx="33" cy="10" r="2.2" fill="#fffde0" />
+              </svg>
+              <span>实时全程车</span>
             </div>
             <div class="extra-chip">
-              <svg viewBox="0 0 42 18"><rect x="6" y="3" width="30" height="12" rx="6" fill="#ffffff" stroke="#009B46" stroke-width="2.4"/><circle cx="30" cy="9" r="2" fill="#009B46"/></svg>
-              <span>实时区间车（小交路 / 半程末班车）</span>
+              <svg viewBox="0 0 46 20" aria-hidden="true">
+                <rect x="6" y="4" width="34" height="12" rx="6" fill="#B89031" stroke="#ffffff" stroke-width="1.8" />
+                <rect x="10.5" y="7" width="22" height="6" rx="3" fill="#ffffff" />
+                <circle cx="34" cy="10" r="1.9" fill="#fffde0" />
+              </svg>
+              <span>实时区间车</span>
+            </div>
+            <div class="extra-chip express">
+              <svg viewBox="0 0 48 20" aria-hidden="true">
+                <rect x="5" y="3.5" width="38" height="13" rx="6.5" fill="#B89031" stroke="#38bdf8" stroke-width="2.2" />
+                <path d="M16 7 L20 10 L16 13 M23 7 L27 10 L23 13" fill="none" stroke="#fffef2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                <circle cx="36.5" cy="10" r="2" fill="#fffde0" />
+              </svg>
+              <span>大站快车</span>
             </div>
           </div>
         </section>
@@ -81,7 +139,7 @@
           <ul class="notes-list">
             <li>
               <img src="./assets/icon-notice-1.svg" alt="" class="note-icon" />
-              <span>市郊铁路需要提前对照时刻表进行乘坐（请至少在停检前预留 10 分钟换乘）</span>
+              <span>市郊铁路需要提前对照时刻表进行乘坐</span>
             </li>
             <li>
               <img src="./assets/icon-notice-2.svg" alt="" class="note-icon" />
@@ -129,7 +187,7 @@
     border-radius: 24px;
     background-color: #0b173b;
     background-image: var(--bg-lattice-dark);
-    background-size: auto 340px;
+    background-size: 86px 87px;
     background-repeat: repeat;
     color: #f0f5ff;
     border: 1.5px solid rgba(182, 208, 255, 0.3);
@@ -153,7 +211,7 @@
     display: flex;
     align-items: stretch;
     border-bottom: 1px solid rgba(182, 208, 255, 0.22);
-    background-color: rgba(8, 18, 48, 0.35);
+    background-color: rgba(8, 18, 48, 0.42);
     color: #fff;
   }
 
@@ -167,8 +225,8 @@
     border-right: 2px solid rgba(255, 255, 255, 0.72);
     background-color: #d6e6f6;
     background-image: var(--bg-lattice-light);
-    background-size: auto 100%;
-    background-repeat: repeat-x;
+    background-size: 86px 85px;
+    background-repeat: repeat;
   }
 
   .hero-bj-svg {
@@ -244,8 +302,8 @@
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 22px;
-    background: linear-gradient(180deg, rgba(6, 14, 38, 0.24) 0%, rgba(6, 14, 38, 0.46) 100%);
+    gap: 20px;
+    background: transparent;
   }
 
   .ai-section {
@@ -281,40 +339,63 @@
     background: linear-gradient(90deg, rgba(220, 234, 255, 0.58) 0%, rgba(220, 234, 255, 0.14) 100%);
   }
 
-  .orig-legend-stage {
-    padding: 8px 4px 2px;
+  .legend-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 14px 10px;
+    padding: 6px 0 2px;
   }
 
-  .orig-legend-svg {
+  .lg-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 7px;
+    padding: 4px 2px;
+  }
+
+  .lg-svg {
     width: 100%;
-    height: auto;
+    max-width: 96px;
+    height: 54px;
+    object-fit: contain;
     display: block;
+    filter: drop-shadow(0 2px 6px rgba(3, 8, 28, 0.45));
+  }
+
+  .lg-item span {
+    font-family: var(--font-display);
+    font-size: 13.5px;
+    line-height: 1.28;
+    color: #f4f8ff;
+    letter-spacing: 0.3px;
+    text-shadow: 0 1px 4px rgba(3, 8, 28, 0.65);
   }
 
   .web-extra-legend {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
-    padding-top: 4px;
+    align-items: center;
+    gap: 12px 18px;
+    padding: 6px 4px 2px;
   }
 
   .extra-chip {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 12px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(186, 210, 255, 0.22);
     font-family: var(--font-display);
-    font-size: 13.5px;
-    color: #e4eeff;
+    font-size: 14.5px;
+    color: #f0f6ff;
+    text-shadow: 0 1px 4px rgba(3, 8, 28, 0.65);
   }
 
   .extra-chip svg {
-    width: 38px;
-    height: 16px;
+    width: 44px;
+    height: 19px;
     flex-shrink: 0;
+    filter: drop-shadow(0 1px 4px rgba(3, 8, 28, 0.45));
   }
 
   .notes-list {
@@ -347,6 +428,12 @@
   .coral-em {
     font-style: normal;
     color: #fca5a5;
+  }
+
+  @media (max-width: 720px) {
+    .legend-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
 
   @media (max-width: 640px) {

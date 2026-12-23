@@ -24,18 +24,25 @@
     appState.activeMobileTab = tab;
     if (tab === 'route') {
       appState.showRoutePanel = true;
+      appState.showLinesModal = false;
       appState.showTimetableModal = false;
       appState.showLegendDialog = false;
+      appState.showLayerDrawer = false;
+    } else if (tab === 'lines') {
+      appState.openLineExplorer();
+      appState.showRoutePanel = false;
       appState.showLayerDrawer = false;
     } else if (tab === 'timetable') {
       onOpenTimetable();
     } else if (tab === 'legend') {
       appState.showLegendDialog = true;
+      appState.showLinesModal = false;
       appState.showRoutePanel = false;
       appState.showTimetableModal = false;
       appState.showLayerDrawer = false;
     } else {
       appState.showRoutePanel = false;
+      appState.showLinesModal = false;
       appState.showTimetableModal = false;
       appState.showLegendDialog = false;
     }
@@ -212,6 +219,14 @@
           <span>路线</span>
         </button>
         <button
+          class={['dock-btn', { active: appState.showLinesModal }]}
+          onclick={() => appState.openLineExplorer()}
+          title="查看所有线路与原稿风格单线横轴"
+        >
+          <Icon name="lines" size={16} />
+          <span>线路</span>
+        </button>
+        <button
           class={['dock-btn', { active: appState.showTimetableModal }]}
           onclick={onOpenTimetable}
           title="查看站点时刻表"
@@ -265,6 +280,13 @@
   >
     <span class="m-tab-pill"><Icon name="directions" size={22} /></span>
     <span class="m-tab-label">路线</span>
+  </button>
+  <button
+    class={['m-tab', { active: appState.activeMobileTab === 'lines' }]}
+    onclick={() => handleMobileTab('lines')}
+  >
+    <span class="m-tab-pill"><Icon name="lines" size={22} /></span>
+    <span class="m-tab-label">线路</span>
   </button>
   <button
     class={['m-tab', { active: appState.activeMobileTab === 'timetable' }]}
@@ -338,8 +360,8 @@
     cursor: pointer;
     background-color: #d6e6f6;
     background-image: var(--bg-lattice-light);
-    background-size: auto 100%;
-    background-repeat: repeat-x;
+    background-size: 86px 85px;
+    background-repeat: repeat;
     background-position: left center;
     transition: filter 180ms var(--m3-easing-standard);
   }
@@ -367,8 +389,8 @@
     color: var(--on-surface-bar);
     background-color: #0b173b;
     background-image: var(--bg-lattice-dark);
-    background-size: auto 100%;
-    background-repeat: repeat-x;
+    background-size: 86px 87px;
+    background-repeat: repeat;
     background-position: left center;
   }
 
@@ -718,12 +740,12 @@
       bottom: 0;
       z-index: 45;
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+      grid-template-columns: repeat(5, 1fr);
+      padding: 8px 4px calc(8px + env(safe-area-inset-bottom, 0px));
       background-color: #0b173b;
       background-image: var(--bg-lattice-dark);
-      background-size: auto 100%;
-      background-repeat: repeat-x;
+      background-size: 86px 87px;
+      background-repeat: repeat;
       background-position: center;
       border-top: 1px solid rgba(173, 198, 255, 0.2);
       box-shadow: 0 -8px 28px rgba(5, 10, 28, 0.3);
