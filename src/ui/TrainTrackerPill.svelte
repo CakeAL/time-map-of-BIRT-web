@@ -5,6 +5,9 @@
   import {
     AI_QUATREFOIL_PATH,
     AI_QUATREFOIL_VIEWBOX,
+    AI_RAILWAY_STATION_PATH,
+    AI_SUBURBAN_TIME_SHIELD_PATH,
+    AI_SUBURBAN_TIME_SHIELD_VIEWBOX,
   } from './aiSymbols';
   import { formatClockHM } from './formatters';
   import Icon from './Icon.svelte';
@@ -29,12 +32,14 @@
     appState.darkMode ? (line?.darkColor ?? '#60a5fa') : (line?.color ?? '#1d4ed8'),
   );
   const lineFg = $derived(contrastOnHex(lineColor));
+  const isSuburban = $derived(info.lineCode.startsWith('SR_'));
   const m3Style = $derived(buildM3StyleVars(line?.color ?? '#0B173B', appState.darkMode));
 
   const remainMin = $derived(Math.max(0, Math.round((info.etaTerminusSec - clockSec) / 60)));
 
   const typeLabel = $derived.by(() => {
     if (info.trainNo) return `${info.trainNo}次`;
+    if (info.isThrough) return info.planName || '房-9跨线车';
     if (info.isExpress && info.isShortTurn) return '快车 · 区间';
     if (info.isExpress) return '大站快车';
     if (info.isLoop) return '全程环行';
@@ -77,6 +82,7 @@
         'hud-type',
         {
           express: info.isExpress,
+          through: info.isThrough,
           short: info.isShortTurn && !info.isExpress,
           suburban: Boolean(info.trainNo),
         },
@@ -93,7 +99,8 @@
           </strong>
         {:else if info.layoverStationId !== undefined && info.layoverMinutes}
           <strong class="layover-banner">
-            {net.stations[info.layoverStationId]?.name} 待避停留中（预计 {info.layoverMinutes} 分钟）
+            {net.stations[info.layoverStationId]?.name}
+            {info.trainNo ? ' 停靠中' : ' 待避停留中'}（停 {info.layoverMinutes} 分钟{#if info.layoverDepartSec !== undefined} · {formatClockHM(info.layoverDepartSec)}发{/if}）
           </strong>
         {:else if info.isStopped}
           <strong>
@@ -148,14 +155,29 @@
             },
           ]}
         >
-          <div class="axis-rail"></div>
-          <!-- Authentic BJMINI.ai stroke-free plump 4-petal quatrefoil interval shield -->
-          <span class="axis-qf tabular-nums" title={`站间约 ${entry.st.segMinFromPrev} 分钟`}>
-            <svg viewBox={AI_QUATREFOIL_VIEWBOX} class="qf-svg" aria-hidden="true">
-              <path d={AI_QUATREFOIL_PATH} fill="var(--qf-fill)" />
-            </svg>
-            <span class="qf-num">{entry.st.segMinFromPrev}</span>
-          </span>
+          <div class={['axis-rail', { suburban: isSuburban }]}></div>
+          {#if isSuburban}
+            <span class="axis-sub-shield tabular-nums" title={`市郊站间约 ${entry.st.segMinFromPrev} 分钟`}>
+              <svg viewBox={AI_SUBURBAN_TIME_SHIELD_VIEWBOX} class="qf-svg" aria-hidden="true">
+                <path
+                  d={AI_SUBURBAN_TIME_SHIELD_PATH}
+                  fill="var(--md-surface-container)"
+                  stroke="var(--line-hex)"
+                  stroke-width="1.65"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span class="qf-num">{entry.st.segMinFromPrev}</span>
+            </span>
+          {:else}
+            <!-- Authentic BJMINI.ai stroke-free plump 4-petal quatrefoil interval shield -->
+            <span class="axis-qf tabular-nums" title={`站间约 ${entry.st.segMinFromPrev} 分钟`}>
+              <svg viewBox={AI_QUATREFOIL_VIEWBOX} class="qf-svg" aria-hidden="true">
+                <path d={AI_QUATREFOIL_PATH} fill="var(--qf-fill)" />
+              </svg>
+              <span class="qf-num">{entry.st.segMinFromPrev}</span>
+            </span>
+          {/if}
           {#if entry.idx === info.currentStopIndex + 1}
             <span
               class="live-dot"
@@ -181,15 +203,34 @@
         <span class="stop-time tabular-nums">
           {#if entry.st.isSkipped}
             <em class="skip-tag">通过</em>
+          {:else if entry.st.layoverMin >= 3}
+            {formatClockHM(entry.st.arrivalSec)}/{formatClockHM(entry.st.departSec)}
           {:else}
             {formatClockHM(entry.st.arrivalSec)}
           {/if}
         </span>
-        <span class="stop-ring">
-          {#if entry.st.layoverMin > 0}
-            <span class="layover-dot" title={`预计停留 ${entry.st.layoverMin} 分钟`}></span>
-          {/if}
-        </span>
+        {#if isSuburban}
+          <span class="stop-ring-sub">
+            <svg viewBox="0 0 32 32" class="stop-sub-svg" aria-hidden="true">
+              <path
+                d={AI_RAILWAY_STATION_PATH}
+                fill="var(--md-surface-container)"
+                stroke="var(--line-hex)"
+                stroke-width="3.6"
+                stroke-linejoin="round"
+              />
+            </svg>
+            {#if entry.st.layoverMin > 0}
+              <span class="layover-dot" title={`预计停留 ${entry.st.layoverMin} 分钟`}></span>
+            {/if}
+          </span>
+        {:else}
+          <span class="stop-ring">
+            {#if entry.st.layoverMin > 0}
+              <span class="layover-dot" title={`预计停留 ${entry.st.layoverMin} 分钟`}></span>
+            {/if}
+          </span>
+        {/if}
         <span class="stop-name">{net.stations[entry.st.stationId]?.name}</span>
       </button>
     {/each}
@@ -274,6 +315,16 @@
 
   :global(:root[data-theme='dark']) .hud-type.express {
     color: #38bdf8;
+  }
+
+  .hud-type.through {
+    background: rgba(168, 85, 247, 0.16);
+    color: #7e22ce;
+    border: 1px solid rgba(168, 85, 247, 0.48);
+  }
+
+  :global(:root[data-theme='dark']) .hud-type.through {
+    color: #d8b4fe;
   }
 
   .hud-type.short {
@@ -503,6 +554,50 @@
     height: 4.5px;
     transform: translateY(-50%);
     background: var(--line-hex);
+  }
+
+  .axis-rail.suburban {
+    height: 5.5px;
+  }
+
+  .axis-rail.suburban::after {
+    content: '';
+    position: absolute;
+    inset: 1.7px 0;
+    background: repeating-linear-gradient(
+      90deg,
+      var(--md-surface-container) 0 6px,
+      transparent 6px 12px
+    );
+  }
+
+  .axis-sub-shield {
+    position: relative;
+    z-index: 1;
+    width: 21px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+  }
+
+  .stop-ring-sub {
+    position: relative;
+    width: 15px;
+    height: 15px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 200ms var(--m3-easing-standard);
+  }
+
+  .stop-sub-svg {
+    width: 15px;
+    height: 15px;
+    display: block;
+  }
+
+  .axis-stop.next .stop-ring-sub {
+    transform: scale(1.25);
   }
 
   .axis-qf {

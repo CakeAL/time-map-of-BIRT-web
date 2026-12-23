@@ -75,7 +75,10 @@
     const isLoop = activeLine?.isLoop ?? false;
     const out: DirectionTabInfo[] = [];
     for (const [rawDir, deps] of dirMap.entries()) {
-      const fullDep = deps.find((d) => !d.isShortTurn && !d.isExpress) ?? deps.find((d) => !d.isShortTurn) ?? deps[0];
+      const fullDep =
+        deps.find((d) => !d.isShortTurn && !d.isExpress && !d.isThrough) ??
+        deps.find((d) => !d.isShortTurn) ??
+        deps[0];
       const termName = fullDep ? (net.stations[fullDep.terminusStationId]?.name ?? '') : '';
 
       // Find immediate next station along this direction for loop lines
@@ -148,6 +151,21 @@
     return [...map.values()];
   });
 
+  const throughLegends = $derived.by(() => {
+    const map = new Map<number, { terminusId: number; name: string; planName: string }>();
+    for (const d of departures) {
+      if (!d.isThrough) continue;
+      if (!map.has(d.terminusStationId)) {
+        map.set(d.terminusStationId, {
+          terminusId: d.terminusStationId,
+          name: net.stations[d.terminusStationId]?.name ?? '',
+          planName: d.planName || '跨线车',
+        });
+      }
+    }
+    return [...map.values()];
+  });
+
   const layoverLegends = $derived.by(() => {
     const map = new Map<string, { stationName: string; minutes: number }>();
     for (const d of departures) {
@@ -194,6 +212,7 @@
       isNext: boolean;
       ringColor: string | null;
       isExpress: boolean;
+      isThrough: boolean;
       hasLayover: boolean;
       title: string;
     }>;
@@ -222,7 +241,8 @@
             .map((id) => net.stations[id]?.name)
             .filter(Boolean);
           const notes: string[] = [];
-          if (dep.isShortTurn) notes.push(`终到 ${withStationSuffix(termName)}`);
+          if (dep.isThrough) notes.push(`${dep.planName || '跨线车'} · 直通终到 ${withStationSuffix(termName)}`);
+          else if (dep.isShortTurn) notes.push(`终到 ${withStationSuffix(termName)}`);
           else if (dep.isLoop) notes.push('全程环行');
           else notes.push(`全程（终到 ${withStationSuffix(termName)}）`);
           if (dep.isExpress && skipNames.length > 0) {
@@ -233,8 +253,11 @@
             dep,
             mm,
             isNext: dep.tripIndex === nextTripIdx,
-            ringColor: legend?.color ?? (dep.isExpress ? EXPRESS_COLOR : null),
+            ringColor: dep.isThrough
+              ? '#9333ea'
+              : (legend?.color ?? (dep.isExpress ? EXPRESS_COLOR : null)),
             isExpress: dep.isExpress,
+            isThrough: Boolean(dep.isThrough),
             hasLayover,
             title: `${formatClockHM(dep.departSec)} · ${notes.join(' · ')} — 点击追踪`,
           };
@@ -388,7 +411,11 @@
               {#if nextDep.trainNo}
                 <span class="status-pill full tabular-nums">{nextDep.trainNo}次</span>
               {/if}
-              {#if nextDep.isShortTurn}
+              {#if nextDep.isThrough}
+                <span class="status-pill through">
+                  {nextDep.planName || '跨线车'} · 直通 {net.stations[nextDep.terminusStationId]?.name}
+                </span>
+              {:else if nextDep.isShortTurn}
                 <span class="status-pill short">
                   区间/回库 · 终到 {net.stations[nextDep.terminusStationId]?.name}
                 </span>
@@ -427,7 +454,8 @@
                       class={[
                         'min-btn tabular-nums',
                         {
-                          'has-ring': item.ringColor !== null && !item.isExpress,
+                          'has-ring': item.ringColor !== null && !item.isExpress && !item.isThrough,
+                          'is-through': item.isThrough,
                           'is-express': item.isExpress,
                           'has-layover': item.hasLayover,
                           'has-train-no': Boolean(item.dep.trainNo),
@@ -451,14 +479,20 @@
           {/if}
         </div>
 
-        <!-- Official-Style Bottom Legend (Short-turn rings + Express non-stop + Layover dashed boxes) -->
+        <!-- Official-Style Bottom Legend (Short-turn rings + Through-running + Express non-stop + Layover dashed boxes) -->
         <div class="tt-footer">
-          {#if shortTurnLegend.size > 0 || expressLegends.length > 0 || layoverLegends.length > 0}
+          {#if shortTurnLegend.size > 0 || throughLegends.length > 0 || expressLegends.length > 0 || layoverLegends.length > 0}
             <div class="legend-rings">
               {#each [...shortTurnLegend.values()] as entry (entry.terminusId)}
                 <span class="ring-legend-item">
                   <span class="legend-circle" style:border-color={entry.color}></span>
                   <span>终到 <strong>{withStationSuffix(entry.name)}</strong></span>
+                </span>
+              {/each}
+              {#each throughLegends as th (th.terminusId)}
+                <span class="ring-legend-item">
+                  <span class="legend-circle through"></span>
+                  <span><strong>{th.planName}</strong>（直通终到 <strong>{withStationSuffix(th.name)}</strong>）</span>
                 </span>
               {/each}
               {#each expressLegends as exp, eIdx (eIdx)}
@@ -871,6 +905,24 @@
   .min-btn.has-ring {
     border-color: var(--ring-col);
     font-weight: 700;
+  }
+
+  /* Official Beijing Subway Timetable Style: Solid Purple Filled Circle for 房-9跨线车! */
+  .min-btn.is-through {
+    background: #9333ea;
+    border-color: #9333ea;
+    color: #ffffff;
+    font-weight: 800;
+  }
+
+  .status-pill.through {
+    background: #9333ea;
+    color: #ffffff;
+  }
+
+  .legend-circle.through {
+    background: #9333ea;
+    border-color: #9333ea;
   }
 
   /* Express Train (大站快车 / 通勤快速) distinct crisp ring */

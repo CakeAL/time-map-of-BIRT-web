@@ -100,30 +100,39 @@
             </div>
           </div>
 
-          <!-- Web Edition Live Train Legend Strip (1:1 matching ACTUAL WebGL2 train shader) -->
+          <!-- Web Edition Live Train Legend Strip (1:1 exact proportions & colors matching WebGL2 TRAIN_FRAG!) -->
           <div class="web-extra-legend">
             <div class="extra-chip">
-              <svg viewBox="0 0 46 20" aria-hidden="true">
-                <rect x="6" y="4" width="34" height="12" rx="6" fill="#B89031" stroke="#ffffff" stroke-width="1.8" />
-                <circle cx="33" cy="10" r="2.2" fill="#fffde0" />
+              <svg viewBox="0 0 46 22" aria-hidden="true">
+                <rect x="6" y="4" width="34" height="14" rx="7" fill="#B89031" stroke="#ffffff" stroke-width="2.1" />
+                <circle cx="33.8" cy="11" r="2.2" fill="#fffde0" />
               </svg>
               <span>实时全程车</span>
             </div>
             <div class="extra-chip">
-              <svg viewBox="0 0 46 20" aria-hidden="true">
-                <rect x="6" y="4" width="34" height="12" rx="6" fill="#B89031" stroke="#ffffff" stroke-width="1.8" />
-                <rect x="10.5" y="7" width="22" height="6" rx="3" fill="#ffffff" />
-                <circle cx="34" cy="10" r="1.9" fill="#fffde0" />
+              <svg viewBox="0 0 46 22" aria-hidden="true">
+                <rect x="6" y="4" width="34" height="14" rx="7" fill="#B89031" stroke="#ffffff" stroke-width="2.1" />
+                <rect x="10.2" y="7.1" width="25.6" height="7.8" rx="3.9" fill="#ffffff" />
+                <circle cx="31.5" cy="11" r="2.2" fill="#B89031" />
               </svg>
               <span>实时区间车</span>
             </div>
             <div class="extra-chip express">
-              <svg viewBox="0 0 48 20" aria-hidden="true">
-                <rect x="5" y="3.5" width="38" height="13" rx="6.5" fill="#B89031" stroke="#38bdf8" stroke-width="2.2" />
-                <path d="M16 7 L20 10 L16 13 M23 7 L27 10 L23 13" fill="none" stroke="#fffef2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-                <circle cx="36.5" cy="10" r="2" fill="#fffde0" />
+              <svg viewBox="0 0 48 22" aria-hidden="true">
+                <rect x="4" y="2.5" width="40" height="17" rx="8.5" fill="none" stroke="rgba(56,189,248,0.38)" stroke-width="2.6" />
+                <rect x="6" y="4" width="36" height="14" rx="7" fill="#B89031" stroke="#38bdf8" stroke-width="2.2" />
+                <path d="M16 7.8 L20 11 L16 14.2 M22.5 7.8 L26.5 11 L22.5 14.2" fill="none" stroke="#fffef2" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                <circle cx="35.2" cy="11" r="2.1" fill="#fffde0" />
               </svg>
               <span>大站快车</span>
+            </div>
+            <div class="extra-chip through">
+              <svg viewBox="0 0 48 22" aria-hidden="true">
+                <rect x="4" y="2.5" width="40" height="17" rx="8.5" fill="none" stroke="rgba(168,85,247,0.42)" stroke-width="2.6" />
+                <rect x="6" y="4" width="36" height="14" rx="7" fill="#D85B2A" stroke="#a855f7" stroke-width="2.2" />
+                <circle cx="35.2" cy="11" r="2.1" fill="#fffde0" />
+              </svg>
+              <span>房-9跨线直通车</span>
             </div>
           </div>
         </section>

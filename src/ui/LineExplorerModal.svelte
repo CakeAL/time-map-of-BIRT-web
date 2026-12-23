@@ -5,6 +5,8 @@
     AI_QUATREFOIL_PATH,
     AI_QUATREFOIL_VIEWBOX,
     AI_RAILWAY_STATION_PATH,
+    AI_SUBURBAN_TIME_SHIELD_PATH,
+    AI_SUBURBAN_TIME_SHIELD_VIEWBOX,
     AI_TRANSFER_ARROW_BODY_1,
     AI_TRANSFER_ARROW_BODY_2,
     AI_TRANSFER_ARROW_COLOR,
@@ -365,14 +367,45 @@
             {#each lineSchematic.nodes as node, idx (node.station.id)}
               {#if idx > 0}
                 <div class="h-seg">
-                  <div class={['h-rail', { suburban: activeLine.style === 'suburban_double' }]}></div>
-                  <!-- Exact BJMINI.ai stroke-free plump 4-petal quatrefoil interval shield -->
-                  <div class="h-quatrefoil tabular-nums" title={`站间用时 ${node.intervalMinFromPrev} 分钟`}>
-                    <svg viewBox={AI_QUATREFOIL_VIEWBOX} class="h-qf-svg" aria-hidden="true">
-                      <path d={AI_QUATREFOIL_PATH} fill="var(--qf-fill)" />
+                  {#if activeLine.style === 'suburban_double'}
+                    <!-- Authentic BJMINI.ai suburban rail: white outer halo + colored rail + white rounded-pill inner dashes -->
+                    <svg class="h-rail-sub-svg" viewBox="0 0 118 14" preserveAspectRatio="none" aria-hidden="true">
+                      <line x1="0" y1="7" x2="118" y2="7" stroke="var(--sym-halo)" stroke-width="12.5" />
+                      <line x1="0" y1="7" x2="118" y2="7" stroke="var(--line-hex)" stroke-width="9" />
+                      <line
+                        x1="4"
+                        y1="7"
+                        x2="114"
+                        y2="7"
+                        stroke="var(--sym-bg)"
+                        stroke-width="3.2"
+                        stroke-dasharray="15 15"
+                        stroke-linecap="round"
+                      />
                     </svg>
-                    <span class="h-qf-num">{node.intervalMinFromPrev}</span>
-                  </div>
+                    <!-- Authentic BJMINI.ai 6-lobe stroked suburban time shield sitting neatly above the rail -->
+                    <div class="h-sub-shield tabular-nums" title={`市郊站间用时 ${node.intervalMinFromPrev} 分钟`}>
+                      <svg viewBox={AI_SUBURBAN_TIME_SHIELD_VIEWBOX} class="h-qf-svg" aria-hidden="true">
+                        <path
+                          d={AI_SUBURBAN_TIME_SHIELD_PATH}
+                          fill="var(--sym-bg)"
+                          stroke="var(--line-hex)"
+                          stroke-width="1.55"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                      <span class="h-sub-num">{node.intervalMinFromPrev}</span>
+                    </div>
+                  {:else}
+                    <div class="h-rail"></div>
+                    <!-- Exact BJMINI.ai stroke-free plump 4-petal quatrefoil interval shield -->
+                    <div class="h-quatrefoil tabular-nums" title={`站间用时 ${node.intervalMinFromPrev} 分钟`}>
+                      <svg viewBox={AI_QUATREFOIL_VIEWBOX} class="h-qf-svg" aria-hidden="true">
+                        <path d={AI_QUATREFOIL_PATH} fill="var(--qf-fill)" />
+                      </svg>
+                      <span class="h-qf-num">{node.intervalMinFromPrev}</span>
+                    </div>
+                  {/if}
                 </div>
               {/if}
 
@@ -399,7 +432,20 @@
                     </svg>
                   {:else if node.station.symbolType === 'metro_near_railway' || node.station.symbolType === 'suburban_station'}
                     <svg viewBox="0 0 32 32" class="st-sym rail" aria-hidden="true">
-                      <path d={AI_RAILWAY_STATION_PATH} fill="var(--sym-bg)" stroke="var(--line-hex)" stroke-width="3.2" />
+                      <path
+                        d={AI_RAILWAY_STATION_PATH}
+                        fill="none"
+                        stroke="var(--sym-halo)"
+                        stroke-width="7.2"
+                        stroke-linejoin="round"
+                      />
+                      <path
+                        d={AI_RAILWAY_STATION_PATH}
+                        fill="var(--sym-bg)"
+                        stroke="var(--line-hex)"
+                        stroke-width="3.4"
+                        stroke-linejoin="round"
+                      />
                     </svg>
                   {:else}
                     <span class="st-dot"></span>
@@ -868,15 +914,44 @@
     background: var(--line-hex);
   }
 
-  .h-rail.suburban {
-    height: 9px;
-    background: repeating-linear-gradient(
-      90deg,
-      var(--line-hex) 0 12px,
-      #ffffff 12px 24px
-    );
-    border-top: 1.5px solid var(--line-hex);
-    border-bottom: 1.5px solid var(--line-hex);
+  .h-rail-sub-svg {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    width: 100%;
+    height: 14px;
+    transform: translateY(-50%);
+    display: block;
+    overflow: visible;
+  }
+
+  .h-sub-shield {
+    position: relative;
+    z-index: 3;
+    width: 28px;
+    height: 32px;
+    transform: translateY(-22px);
+    display: grid;
+    place-items: center;
+    filter: drop-shadow(0 1px 2px rgba(8, 16, 40, 0.12));
+  }
+
+  .h-sub-num {
+    position: relative;
+    font-family: var(--font-num);
+    font-size: 11.5px;
+    font-weight: 800;
+    color: var(--line-hex);
+    line-height: 1;
+  }
+
+  :global(:root[data-theme='dark']) .h-sub-num {
+    color: #f1f5ff;
+  }
+
+  .h-axis.suburban {
+    padding-top: 30px;
   }
 
   .h-rail.loop-dash {

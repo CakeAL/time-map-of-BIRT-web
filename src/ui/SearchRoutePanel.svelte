@@ -10,6 +10,9 @@
   import {
     AI_QUATREFOIL_PATH,
     AI_QUATREFOIL_VIEWBOX,
+    AI_RAILWAY_STATION_PATH,
+    AI_SUBURBAN_TIME_SHIELD_PATH,
+    AI_SUBURBAN_TIME_SHIELD_VIEWBOX,
     AI_TRANSFER_ARROW_BODY_1,
     AI_TRANSFER_ARROW_BODY_2,
     AI_TRANSFER_ARROW_COLOR,
@@ -29,6 +32,8 @@
     onSelectRoute: (idx: number) => void;
     onTrackTrip: (tripIdx: number, departSec?: number) => void;
     onFocusStation: (id: number) => void;
+    onChangeRouteTime: (sec: number) => void;
+    onResetNow: () => void;
   }
 
   let {
@@ -40,7 +45,30 @@
     onSelectRoute,
     onTrackTrip,
     onFocusStation,
+    onChangeRouteTime,
+    onResetNow,
   }: Props = $props();
+
+  const departHHMM = $derived.by(() => {
+    const wrapped = ((Math.floor(appState.clockSec) % 86400) + 86400) % 86400;
+    const hh = Math.floor(wrapped / 3600);
+    const mm = Math.floor((wrapped % 3600) / 60);
+    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  });
+
+  function handleTimeInput(e: Event) {
+    const val = (e.currentTarget as HTMLInputElement).value;
+    if (!val || !val.includes(':')) return;
+    const [hStr, mStr] = val.split(':');
+    const h = Number(hStr);
+    const m = Number(mStr);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return;
+    onChangeRouteTime(h * 3600 + m * 60);
+  }
+
+  function handleResetNow() {
+    onResetNow();
+  }
 
   let activeInput = $state<'origin' | 'dest' | null>(null);
   let originQuery = $state('');
@@ -281,6 +309,40 @@
     </div>
   </div>
 
+  <!-- Departure Time (当前 + persistent 此刻 reset button) & Weekday/Weekend Selector -->
+  <div class="depart-controls">
+    <label class="time-chip" title="调整出发时刻，重新计算最近班次与候车时间">
+      <Icon name="timer" size={14} />
+      <span class="time-prefix">当前</span>
+      <input
+        type="time"
+        class="time-input tabular-nums"
+        value={departHHMM}
+        oninput={handleTimeInput}
+        aria-label="当前出发时刻"
+      />
+    </label>
+
+    <button class="now-reset-btn" onclick={handleResetNow} title="恢复为当前真实时刻与今日日历">
+      此刻
+    </button>
+
+    <div class="cal-seg" role="group" aria-label="日历类型">
+      <button
+        class={['cal-btn', { active: appState.calendar === 'weekday' }]}
+        onclick={() => (appState.calendar = 'weekday')}
+      >
+        平日
+      </button>
+      <button
+        class={['cal-btn', { active: appState.calendar === 'weekend' }]}
+        onclick={() => (appState.calendar = 'weekend')}
+      >
+        双休日
+      </button>
+    </div>
+  </div>
+
   {#if activeInput && filteredStations.length > 0}
     <ul class="suggestions">
       {#each filteredStations as st (st.id)}
@@ -318,7 +380,7 @@
             {#if plan.isWalkOnly}
               直接步行 · {plan.totalDistanceMeters} m
             {:else}
-              {formatDistanceKm(plan.totalDistanceMeters)} · {plan.transferCount === 0 ? '直达' : `${plan.transferCount}换乘`}{#if plan.totalWaitSec >= 60} · 候车 {Math.round(plan.totalWaitSec / 60)} 分{/if}
+              {formatDistanceKm(plan.totalDistanceMeters)} · {plan.transferCount === 0 ? '直达' : `${plan.transferCount}换乘`}{#if plan.totalWaitSec >= 60} · 另候车 {Math.round(plan.totalWaitSec / 60)} 分{/if}
             {/if}
           </span>
         </button>
@@ -432,20 +494,40 @@
                   {/if}
                 </div>
 
-                <!-- Authentic BJMINI.ai-styled per-station vertical schematic with plump stroke-free quatrefoil shields! -->
+                <!-- Authentic BJMINI.ai-styled per-station vertical schematic (4-petal metro quatrefoil OR 6-lobe suburban shield & flower!) -->
                 {#if expandedLegs[idx] && item.leg.stops.length >= 2}
-                  <div class="ai-stops-list" style:--line-hex={item.lineColor}>
+                  <div
+                    class={['ai-stops-list', { suburban: item.leg.lineCode.startsWith('SR_') }]}
+                    style:--line-hex={item.lineColor}
+                  >
                     {#each item.leg.stops as step, si (step.stationId)}
                       {#if si > 0}
                         <div class="ai-seg-row">
                           <div class="ai-rail-col">
-                            <span class="ai-rail-line"></span>
-                            <span class="ai-quatrefoil tabular-nums" title={`区间约 ${step.intervalMin} 分钟`}>
-                              <svg viewBox={AI_QUATREFOIL_VIEWBOX} class="qf-svg" aria-hidden="true">
-                                <path d={AI_QUATREFOIL_PATH} fill="var(--qf-fill)" />
-                              </svg>
-                              <span class="qf-num">{step.intervalMin}</span>
-                            </span>
+                            <span
+                              class={['ai-rail-line', { suburban: item.leg.lineCode.startsWith('SR_') }]}
+                            ></span>
+                            {#if item.leg.lineCode.startsWith('SR_')}
+                              <span class="ai-sub-shield tabular-nums" title={`市郊区间约 ${step.intervalMin} 分钟`}>
+                                <svg viewBox={AI_SUBURBAN_TIME_SHIELD_VIEWBOX} class="qf-svg" aria-hidden="true">
+                                  <path
+                                    d={AI_SUBURBAN_TIME_SHIELD_PATH}
+                                    fill="var(--md-surface-low)"
+                                    stroke="var(--line-hex)"
+                                    stroke-width="1.65"
+                                    stroke-linejoin="round"
+                                  />
+                                </svg>
+                                <span class="qf-num">{step.intervalMin}</span>
+                              </span>
+                            {:else}
+                              <span class="ai-quatrefoil tabular-nums" title={`区间约 ${step.intervalMin} 分钟`}>
+                                <svg viewBox={AI_QUATREFOIL_VIEWBOX} class="qf-svg" aria-hidden="true">
+                                  <path d={AI_QUATREFOIL_PATH} fill="var(--qf-fill)" />
+                                </svg>
+                                <span class="qf-num">{step.intervalMin}</span>
+                              </span>
+                            {/if}
                           </div>
                           <span class="ai-seg-hint tabular-nums">{step.intervalMin} 分钟</span>
                         </div>
@@ -455,7 +537,17 @@
                         onclick={() => onFocusStation(step.stationId)}
                       >
                         <span class="ai-node-col">
-                          {#if (net.stations[step.stationId]?.lines.length ?? 0) >= 2}
+                          {#if net.stations[step.stationId]?.symbolType === 'suburban_station' || net.stations[step.stationId]?.symbolType === 'metro_near_railway'}
+                            <svg viewBox="0 0 32 32" class="ai-xfer-svg" aria-hidden="true">
+                              <path
+                                d={AI_RAILWAY_STATION_PATH}
+                                fill="var(--md-surface-low)"
+                                stroke="var(--line-hex)"
+                                stroke-width="3.6"
+                                stroke-linejoin="round"
+                              />
+                            </svg>
+                          {:else if (net.stations[step.stationId]?.lines.length ?? 0) >= 2}
                             <svg viewBox="0 0 32 32" class="ai-xfer-svg" aria-hidden="true">
                               <circle cx="16" cy="16" r="12.2" fill="var(--md-surface-low)" stroke="var(--md-on-surface)" stroke-width="3.2" />
                               <path d={AI_TRANSFER_ARROW_BODY_1} fill="var(--md-surface-low)" stroke={AI_TRANSFER_ARROW_COLOR} stroke-width="0.6" />
@@ -607,6 +699,104 @@
   .round-btn.clear {
     background: rgba(220, 38, 38, 0.14);
     color: #dc2626;
+  }
+
+  /* M3 Expressive Departure Time & Calendar Row */
+  .depart-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .time-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 30px;
+    padding: 0 8px 0 9px;
+    border-radius: 999px;
+    background: var(--md-surface-highest);
+    border: 1px solid var(--md-outline-variant);
+    color: var(--md-on-surface);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: border-color 160ms, background 160ms;
+  }
+
+  .time-chip:focus-within {
+    border-color: var(--md-primary);
+    background: var(--md-surface-low);
+  }
+
+  .time-prefix {
+    font-weight: 700;
+    color: var(--md-primary);
+    white-space: nowrap;
+  }
+
+  .time-input {
+    border: 0;
+    background: transparent;
+    color: var(--md-on-surface);
+    font-family: var(--font-num);
+    font-size: 12px;
+    font-weight: 700;
+    outline: none;
+    padding: 0;
+    width: 66px;
+    cursor: pointer;
+  }
+
+  .time-input::-webkit-calendar-picker-indicator {
+    opacity: 0.55;
+    cursor: pointer;
+    margin-left: -2px;
+  }
+
+  :global(:root[data-theme='dark']) .time-input {
+    color-scheme: dark;
+  }
+
+  .now-reset-btn {
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid var(--md-outline-variant);
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .cal-seg {
+    margin-left: auto;
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 999px;
+    background: var(--md-surface-highest);
+    border: 1px solid var(--md-outline-variant);
+  }
+
+  .cal-btn {
+    height: 24px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--md-on-surface-variant);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 180ms var(--m3-easing-standard), color 180ms;
+  }
+
+  .cal-btn.active {
+    background: var(--md-primary);
+    color: var(--md-on-primary);
   }
 
   .suggestions {
@@ -1020,6 +1210,31 @@
     width: 4.5px;
     transform: translateX(-50%);
     background: var(--line-hex);
+  }
+
+  .ai-rail-line.suburban {
+    width: 5.5px;
+    background: var(--line-hex);
+  }
+
+  .ai-rail-line.suburban::after {
+    content: '';
+    position: absolute;
+    inset: 0 1.8px;
+    background: repeating-linear-gradient(
+      180deg,
+      var(--md-surface-low) 0 6px,
+      transparent 6px 12px
+    );
+  }
+
+  .ai-sub-shield {
+    position: relative;
+    z-index: 1;
+    width: 22px;
+    height: 25px;
+    display: grid;
+    place-items: center;
   }
 
   .ai-quatrefoil {

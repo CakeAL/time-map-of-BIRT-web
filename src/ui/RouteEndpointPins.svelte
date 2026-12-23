@@ -1,0 +1,307 @@
+<script lang="ts">
+  import type { StationInfo } from '../core/types';
+  import type { CameraSpring } from '../engine/CameraSpring';
+
+  interface Props {
+    originStation: StationInfo | null;
+    destStation: StationInfo | null;
+    onMountSync?: () => void;
+  }
+
+  let { originStation, destStation, onMountSync }: Props = $props();
+
+  let originEl = $state<HTMLDivElement | null>(null);
+  let destEl = $state<HTMLDivElement | null>(null);
+
+  let lastOx = -99999;
+  let lastOy = -99999;
+  let lastDx = -99999;
+  let lastDy = -99999;
+  let lastOVis = false;
+  let lastDVis = false;
+  let lastSpread = false;
+
+  /** Called directly inside rAF (0 Svelte reactivity overhead, 0 DOM writes when stationary) */
+  export function sync(cam: CameraSpring): void {
+    const pad = 72;
+    const vw = cam.viewportW;
+    const vh = cam.viewportH;
+
+    let ox = NaN;
+    let oy = NaN;
+    let oVis = false;
+    if (originStation && originEl) {
+      ox = cam.worldToScreenX(originStation.x);
+      oy = cam.worldToScreenY(originStation.y);
+      oVis = ox > -pad && ox < vw + pad && oy > -pad && oy < vh + pad;
+    }
+
+    let dx = NaN;
+    let dy = NaN;
+    let dVis = false;
+    if (destStation && destEl) {
+      dx = cam.worldToScreenX(destStation.x);
+      dy = cam.worldToScreenY(destStation.y);
+      dVis = dx > -pad && dx < vw + pad && dy > -pad && dy < vh + pad;
+    }
+
+    // Gently nudge apart horizontally if origin & destination sit very close on screen
+    const spread = oVis && dVis && Math.hypot(dx - ox, dy - oy) < 64;
+    const shiftO = spread ? (ox <= dx ? -16 : 16) : 0;
+    const shiftD = spread ? (dx < ox ? -16 : 16) : 0;
+
+    if (originEl) {
+      if (oVis !== lastOVis) {
+        originEl.style.visibility = oVis ? 'visible' : 'hidden';
+        lastOVis = oVis;
+      }
+      if (
+        oVis &&
+        (Math.abs(ox - lastOx) > 0.08 || Math.abs(oy - lastOy) > 0.08 || spread !== lastSpread)
+      ) {
+        originEl.style.transform = `translate3d(${(ox + shiftO).toFixed(1)}px,${oy.toFixed(1)}px,0)`;
+        lastOx = ox;
+        lastOy = oy;
+      }
+    }
+
+    if (destEl) {
+      if (dVis !== lastDVis) {
+        destEl.style.visibility = dVis ? 'visible' : 'hidden';
+        lastDVis = dVis;
+      }
+      if (
+        dVis &&
+        (Math.abs(dx - lastDx) > 0.08 || Math.abs(dy - lastDy) > 0.08 || spread !== lastSpread)
+      ) {
+        destEl.style.transform = `translate3d(${(dx + shiftD).toFixed(1)}px,${dy.toFixed(1)}px,0)`;
+        lastDx = dx;
+        lastDy = dy;
+      }
+    }
+
+    lastSpread = spread;
+  }
+
+  // Reset cached coords & trigger immediate sync the exact microtask originEl/destEl mounts
+  $effect(() => {
+    void originStation?.id;
+    void destStation?.id;
+    const hasDom = Boolean(originEl || destEl);
+    lastOx = -99999;
+    lastOy = -99999;
+    lastDx = -99999;
+    lastDy = -99999;
+    lastOVis = false;
+    lastDVis = false;
+    if (hasDom) onMountSync?.();
+  });
+</script>
+
+{#if originStation || destStation}
+  <div class="route-pins-layer" aria-hidden="true">
+    {#if originStation}
+      {#key originStation.id}
+        <div class="pin-anchor origin" bind:this={originEl}>
+          <span class="pin-ring"></span>
+          <div class="pin-capsule-wrap">
+            <div class="pin-capsule">
+              <span class="pin-glyph-dot start"></span>
+              <span class="pin-text">起点</span>
+            </div>
+            <svg class="pin-caret" viewBox="0 0 12 6" width="12" height="6">
+              <path d="M1 0 L6 5.4 L11 0 Z" fill="var(--pin-bg)" />
+              <path
+                d="M0.6 0 L6 5.6 L11.4 0"
+                fill="none"
+                stroke="var(--pin-rim)"
+                stroke-width="1.6"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </div>
+        </div>
+      {/key}
+    {/if}
+
+    {#if destStation}
+      {#key destStation.id}
+        <div class="pin-anchor dest" bind:this={destEl}>
+          <span class="pin-ring"></span>
+          <div class="pin-capsule-wrap">
+            <div class="pin-capsule">
+              <span class="pin-glyph-dot end"></span>
+              <span class="pin-text">终点</span>
+            </div>
+            <svg class="pin-caret" viewBox="0 0 12 6" width="12" height="6">
+              <path d="M1 0 L6 5.4 L11 0 Z" fill="var(--pin-bg)" />
+              <path
+                d="M0.6 0 L6 5.6 L11.4 0"
+                fill="none"
+                stroke="var(--pin-rim)"
+                stroke-width="1.6"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </div>
+        </div>
+      {/key}
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .route-pins-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 18;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .pin-anchor {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    visibility: hidden;
+    will-change: transform;
+  }
+
+  /* M3 Expressive Flat Tonal Palette (harmonized with BJMINI.ai architectural badges) */
+  .pin-anchor.origin {
+    --pin-bg: #059669;
+    --pin-fg: #ffffff;
+    --pin-rim: #ffffff;
+    --pin-shadow: rgba(5, 150, 105, 0.34);
+    --pin-ring: rgba(16, 185, 129, 0.56);
+  }
+
+  .pin-anchor.dest {
+    --pin-bg: #e11d48;
+    --pin-fg: #ffffff;
+    --pin-rim: #ffffff;
+    --pin-shadow: rgba(225, 29, 72, 0.34);
+    --pin-ring: rgba(244, 63, 94, 0.56);
+  }
+
+  :global(:root[data-theme='dark']) .pin-anchor.origin {
+    --pin-bg: #34d399;
+    --pin-fg: #022c22;
+    --pin-rim: #0d1424;
+    --pin-shadow: rgba(0, 0, 0, 0.55);
+    --pin-ring: rgba(52, 211, 153, 0.65);
+  }
+
+  :global(:root[data-theme='dark']) .pin-anchor.dest {
+    --pin-bg: #fb7185;
+    --pin-fg: #4c0519;
+    --pin-rim: #0d1424;
+    --pin-shadow: rgba(0, 0, 0, 0.55);
+    --pin-ring: rgba(251, 113, 133, 0.65);
+  }
+
+  /* Subtle continuous M3 Expressive station beacon */
+  .pin-ring {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 20px;
+    height: 20px;
+    margin-left: -10px;
+    margin-top: -10px;
+    border-radius: 999px;
+    border: 2px solid var(--pin-ring);
+    animation: m3EndpointPulse 2.4s cubic-bezier(0.2, 0, 0, 1) infinite;
+  }
+
+  /* Compact M3 Expressive Capsule Tag positioned closely above station symbol */
+  .pin-capsule-wrap {
+    position: absolute;
+    left: 0;
+    bottom: 13px;
+    transform: translateX(-50%);
+    transform-origin: 50% 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    filter:
+      drop-shadow(0 5px 12px var(--pin-shadow))
+      drop-shadow(0 1.5px 3px rgba(8, 16, 40, 0.16));
+    animation: m3CapsuleSpring 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+
+  .pin-capsule {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 25px;
+    padding: 0 9px 0 7px;
+    border-radius: 999px;
+    background: var(--pin-bg);
+    color: var(--pin-fg);
+    border: 2px solid var(--pin-rim);
+    white-space: nowrap;
+    box-sizing: border-box;
+  }
+
+  .pin-glyph-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+  }
+
+  /* Hollow circle for 起点 (departing) vs crisp bullseye dot for 终点 (arriving) */
+  .pin-glyph-dot.start {
+    border: 2px solid currentColor;
+    background: transparent;
+  }
+
+  .pin-glyph-dot.end {
+    background: currentColor;
+    box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 32%, transparent);
+  }
+
+  .pin-text {
+    font-family: var(--font-ui);
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    line-height: 1;
+  }
+
+  .pin-caret {
+    display: block;
+    margin-top: -2px;
+    overflow: visible;
+  }
+
+  @keyframes m3CapsuleSpring {
+    0% {
+      opacity: 0;
+      transform: translateX(-50%) translateY(8px) scale(0.55);
+    }
+    60% {
+      opacity: 1;
+      transform: translateX(-50%) translateY(-2px) scale(1.06);
+    }
+    100% {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+  }
+
+  @keyframes m3EndpointPulse {
+    0% {
+      opacity: 0.85;
+      transform: scale(0.75);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(2.35);
+    }
+  }
+</style>
