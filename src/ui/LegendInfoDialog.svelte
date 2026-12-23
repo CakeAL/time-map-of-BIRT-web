@@ -128,8 +128,8 @@
             </div>
             <div class="extra-chip through">
               <svg viewBox="0 0 48 22" aria-hidden="true">
-                <rect x="4" y="2.5" width="40" height="17" rx="8.5" fill="none" stroke="rgba(168,85,247,0.42)" stroke-width="2.6" />
-                <rect x="6" y="4" width="36" height="14" rx="7" fill="#D85B2A" stroke="#a855f7" stroke-width="2.2" />
+                <rect x="4" y="2.5" width="40" height="17" rx="8.5" fill="none" stroke="rgba(169,196,33,0.46)" stroke-width="2.6" />
+                <rect x="6" y="4" width="36" height="14" rx="7" fill="#D85B2A" stroke="#A9C421" stroke-width="2.2" />
                 <circle cx="35.2" cy="11" r="2.1" fill="#fffde0" />
               </svg>
               <span>房-9跨线直通车</span>

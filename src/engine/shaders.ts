@@ -84,6 +84,7 @@ uniform float u_localScale;
 
 out vec4 v_color;
 out vec2 v_localRel;
+flat out float v_cls;
 
 void main() {
   vec2 world = a_posNorm * u_worldSize;
@@ -98,6 +99,7 @@ void main() {
 
   int rawFlags = int(floor(a_rgba.a * 255.0 + 0.5));
   int cls = rawFlags & 7;
+  v_cls = float(cls);
   float baseAlpha = float((rawFlags >> 3) & 31) / 31.0;
 
   vec3 lightRgb = a_rgba.rgb;
@@ -147,15 +149,18 @@ export const MESH_FRAG = `#version 300 es
 precision highp float;
 in vec4 v_color;
 in vec2 v_localRel;
+flat in float v_cls;
 
 uniform float u_opacity;
 uniform float u_camZoom;
 uniform float u_clipRadius;
 uniform float u_clipShape; // 0.0 = circle, 1.0 = exact 6-lobe smooth railway/suburban flower
+uniform float u_textOnly;  // 1.0 = only ink/muted/railway text glyphs (cls 2, 3, 4)
 
 out vec4 fragColor;
 
 void main() {
+  if (u_textOnly > 0.5 && v_cls < 1.5) discard;
   float a = v_color.a * u_opacity;
   if (u_clipRadius > 0.0) {
     float rBound = u_clipRadius;
@@ -266,11 +271,43 @@ out vec4 fragColor;
 
 void main() {
   float rBound = v_radius;
-  if (v_shape > 0.5) {
+  if (v_shape > 1.5) {
+    // Exact BJMINI.ai 4-lobe quatrefoil time shield (tips at 0/90/180/270°, waist ~0.78*R at 30-45°)
+    vec2 q = abs(v_local);
+    if (q.y > q.x) q = q.yx;
+    float ang = atan(q.y, q.x);
+    rBound = v_radius * (0.785 + 0.215 * pow(max(0.0, cos(ang * 2.0)), 1.6));
+  } else if (v_shape > 0.5) {
     float ang = atan(v_local.y, v_local.x);
     rBound = v_radius * (0.91 + 0.09 * cos(6.0 * ang));
   }
   if (length(v_local) > rBound) discard;
+  fragColor = vec4(1.0);
+}
+`;
+
+// === Tight Axis-Aligned Rectangle Stencil Stamper (reveals route station labels ONLY via Bit 0x04) ===
+export const STENCIL_RECT_VERT = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 a_corner; // [-1..1, -1..1]
+layout(location = 1) in vec4 a_rect;   // cx, cy, halfW, halfH
+
+uniform vec2 u_viewport;
+uniform vec2 u_camPos;
+uniform float u_camZoom;
+
+void main() {
+  vec2 world = a_rect.xy + a_corner * a_rect.zw;
+  vec2 screen = (world - u_camPos) * u_camZoom + u_viewport * 0.5;
+  vec2 ndc = vec2((screen.x / u_viewport.x) * 2.0 - 1.0, 1.0 - (screen.y / u_viewport.y) * 2.0);
+  gl_Position = vec4(ndc, 0.0, 1.0);
+}
+`;
+
+export const STENCIL_RECT_FRAG = `#version 300 es
+precision highp float;
+out vec4 fragColor;
+void main() {
   fragColor = vec4(1.0);
 }
 `;
@@ -428,10 +465,11 @@ void main() {
     float auraA = (1.0 - smoothstep(0.0, aa * 2.2, auraD)) * (0.34 + 0.12 * sin(u_time * 5.0));
     outCol = vec4(vec3(0.18, 0.74, 1.0), auraA);
   } else if (isThrough) {
-    // Distinct subtle violet aura for cross-line through-running trains (e.g. 房-9跨线车)
+    // Line 9 theme color (#A9C421 light / #BDD83B dark) aura for 房-9跨线车 (Fangshan orange body + Line 9 lime rim!)
     float auraD = d - 1.15;
-    float auraA = (1.0 - smoothstep(0.0, aa * 2.2, auraD)) * 0.36;
-    outCol = vec4(vec3(0.66, 0.36, 0.98), auraA);
+    float auraA = (1.0 - smoothstep(0.0, aa * 2.2, auraD)) * 0.42;
+    vec3 l9Col = mix(vec3(0.663, 0.769, 0.129), vec3(0.741, 0.847, 0.231), u_dark);
+    outCol = vec4(l9Col, auraA);
   }
 
   float rimThickness = (isExpress || isThrough) ? 1.15 : 0.9;
@@ -439,12 +477,13 @@ void main() {
   float body = 1.0 - smoothstep(0.0 - aa, 0.0 + aa, d);
 
   if (outline > 0.01) {
+    vec3 l9Rim = mix(vec3(0.663, 0.769, 0.129), vec3(0.741, 0.847, 0.231), u_dark);
     vec3 rimCol = isHighlight
       ? vec3(1.0, 0.84, 0.22)
       : isExpress
         ? vec3(0.22, 0.78, 1.0)
         : isThrough
-          ? vec3(0.68, 0.38, 0.98)
+          ? l9Rim
           : mix(vec3(1.0), vec3(0.05, 0.08, 0.14), u_dark);
 
     vec3 bodyCol = v_color;
@@ -500,7 +539,6 @@ layout(location = 3) in vec4 a_opts;     // opacity, minZoom, screenScale, kind
 uniform vec2 u_viewport;
 uniform vec2 u_camPos;
 uniform float u_camZoom;
-uniform float u_fontScale;
 uniform float u_layerAlpha;
 
 out vec2 v_uv;
@@ -517,7 +555,7 @@ void main() {
 
   float semScale = a_opts.z < 0.5
     ? 1.0
-    : u_fontScale * clamp(pow(1.0 / max(u_camZoom, 0.25), 0.45), 0.55, 1.85);
+    : clamp(pow(1.0 / max(u_camZoom, 0.25), 0.45), 0.55, 1.85);
   vec2 size = a_worldRect.zw * semScale;
   vec2 world = a_worldRect.xy + (a_corner - 0.5) * size;
 
