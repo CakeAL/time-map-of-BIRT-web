@@ -588,6 +588,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-shrink: 0;
     gap: 12px;
     padding: 18px 20px;
     color: #ffffff;
@@ -645,6 +646,7 @@
   .tt-controls {
     display: flex;
     align-items: center;
+    flex-shrink: 0;
     gap: 10px;
     padding: 12px 18px 8px;
     flex-wrap: wrap;
@@ -713,8 +715,14 @@
   .st-picker-list {
     display: flex;
     flex-wrap: wrap;
+    flex-shrink: 0;
     gap: 6px;
     padding: 0 18px 8px;
+    max-height: 112px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
   }
 
   .picker-chip {
@@ -733,6 +741,7 @@
   .selectors-wrap {
     display: flex;
     flex-direction: column;
+    flex-shrink: 0;
     gap: 8px;
     padding: 2px 18px 10px;
   }
@@ -799,6 +808,7 @@
   .next-banner {
     margin: 0 18px 10px;
     padding: 10px 14px;
+    flex-shrink: 0;
     border-radius: 18px;
     background: var(--md-primary-container);
     color: var(--md-on-primary-container);
@@ -860,7 +870,11 @@
   /* Clean Zebra-Striped Compact Hour Grid */
   .tt-scroll {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
     margin: 0 18px;
     border-radius: 20px;
     border: 1px solid var(--md-outline-variant);
@@ -1042,6 +1056,7 @@
 
   .tt-footer {
     padding: 12px 18px 16px;
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1077,5 +1092,79 @@
     font-size: 11px;
     opacity: 0.78;
     margin-left: auto;
+  }
+
+  @media (max-width: 767px) {
+    .tt-backdrop {
+      padding: 10px;
+    }
+
+    .tt-modal {
+      max-height: min(92dvh, 92vh);
+      border-radius: 24px;
+    }
+
+    .tt-hero {
+      padding: 12px 14px;
+    }
+
+    .line-emblem {
+      min-width: 40px;
+      height: 40px;
+      font-size: 17px;
+      border-radius: 13px;
+    }
+
+    .hero-titles h3 {
+      font-size: 17px;
+    }
+
+    .tt-controls {
+      padding: 10px 14px 6px;
+      gap: 8px;
+    }
+
+    .tt-search-box {
+      min-width: 140px;
+      height: 36px;
+    }
+
+    .selectors-wrap {
+      padding: 2px 14px 8px;
+      gap: 6px;
+    }
+
+    .dir-tab {
+      min-width: 0;
+      height: 34px;
+      padding: 0 10px;
+      font-size: 12px;
+    }
+
+    .next-banner {
+      margin: 0 14px 8px;
+      padding: 8px 12px;
+      gap: 8px;
+    }
+
+    .next-time {
+      font-size: 16px;
+    }
+
+    .tt-scroll {
+      margin: 0 14px;
+    }
+
+    .tt-footer {
+      padding: 8px 14px 12px;
+      max-height: 92px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      touch-action: pan-y;
+    }
+
+    .footer-tip {
+      margin-left: 0;
+    }
   }
 </style>

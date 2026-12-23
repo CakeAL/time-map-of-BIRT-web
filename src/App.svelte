@@ -170,13 +170,14 @@
     wakeRenderLoop?.();
   });
 
-  function recomputeRoutes() {
+  function recomputeRoutes(clearSelectedOnRoute = false) {
     if (!planner || !network) return;
     if (appState.originStationId === null || appState.destinationStationId === null) {
       appState.routes = [];
       appState.activeRouteIndex = 0;
       return;
     }
+    const hadRoute = appState.routes.length > 0;
     const plans = planner.planRoutes(
       appState.originStationId,
       appState.destinationStationId,
@@ -185,8 +186,13 @@
     );
     appState.routes = plans;
     appState.activeRouteIndex = 0;
-    if (plans.length > 0 && !appState.showRoutePanel) {
-      appState.showRoutePanel = true;
+    if (plans.length > 0) {
+      if (clearSelectedOnRoute || !hadRoute) {
+        appState.selectedStationId = null;
+      }
+      if (!appState.showRoutePanel) {
+        appState.showRoutePanel = true;
+      }
     }
     if (plans[0] && camera) {
       let minX = Infinity;
@@ -219,19 +225,19 @@
 
   function handleSetOrigin(id: number) {
     appState.originStationId = id;
-    recomputeRoutes();
+    recomputeRoutes(true);
   }
 
   function handleSetDest(id: number) {
     appState.destinationStationId = id;
-    recomputeRoutes();
+    recomputeRoutes(true);
   }
 
   function handleSwap() {
     const tmp = appState.originStationId;
     appState.originStationId = appState.destinationStationId;
     appState.destinationStationId = tmp;
-    recomputeRoutes();
+    recomputeRoutes(true);
   }
 
   function handleChangeRouteTime(sec: number) {

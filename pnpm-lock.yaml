@@ -30,9 +30,6 @@ importers:
       svelte-check:
         specifier: ^4.8.2
         version: 4.8.2(picomatch@4.0.7)(svelte@5.63.0)(typescript@7.1.2)
-      tslib:
-        specifier: ^2.9.1
-        version: 2.9.1
       tsx:
         specifier: ^4.23.16
         version: 4.23.16
@@ -751,9 +748,6 @@ packages:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
 
-  tslib@2.9.1:
-    resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
-
   tsx@4.23.16:
     resolution: {integrity: sha512-AdAQF29QXfohymtFo7DAJVTfkiWrfPNVxlfs0vrS9Sly/FZfPBJRG308k51LNHY6lxPCdjIlxKwCGVY2kyqmKA==}
     engines: {node: '>=18.0.0'}
@@ -1370,8 +1364,6 @@ snapshots:
     dependencies:
       fdir: 6.5.0(picomatch@4.0.7)
       picomatch: 4.0.7
-
-  tslib@2.9.1: {}
 
   tsx@4.23.16:
     dependencies:

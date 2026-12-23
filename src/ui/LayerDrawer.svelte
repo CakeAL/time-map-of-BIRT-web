@@ -1,14 +1,7 @@
 <script lang="ts">
   import { appState } from '../core/layerStore.svelte';
-  import type { FontScalePreset } from '../core/types';
   import Icon from './Icon.svelte';
   import { buildM3StyleVars } from './theme/m3Dynamic';
-
-  const fontOpts: Array<{ id: FontScalePreset; label: string }> = [
-    { id: 'standard', label: '标准' },
-    { id: 'medium', label: '适中' },
-    { id: 'large', label: '大字' },
-  ];
 
   const m3Style = $derived(buildM3StyleVars('#0B173B', appState.darkMode));
 </script>
@@ -57,18 +50,6 @@
       </label>
     </div>
 
-    <div class="section-label">路线标牌字号</div>
-    <div class="seg-row">
-      {#each fontOpts as opt}
-        <button
-          class={['seg-chip', { active: appState.fontScale === opt.id }]}
-          onclick={() => (appState.fontScale = opt.id)}
-        >
-          {opt.label}
-        </button>
-      {/each}
-    </div>
-
     <div class="section-label">主题外观（原稿配色 + 暗黑模式）</div>
     <div class="seg-row">
       <button
@@ -97,6 +78,11 @@
     z-index: 44;
     width: 316px;
     max-width: calc(100vw - 24px);
+    max-height: calc(100dvh - 120px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
     padding: 18px;
     border-radius: 28px;
     background: var(--md-surface-container);
@@ -286,6 +272,7 @@
       right: 12px;
       width: auto;
       bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+      max-height: calc(100dvh - 156px - env(safe-area-inset-bottom, 0px));
     }
   }
 </style>

@@ -219,6 +219,7 @@
     position: relative;
     display: flex;
     align-items: stretch;
+    flex-shrink: 0;
     border-bottom: 1px solid rgba(182, 208, 255, 0.22);
     background-color: rgba(8, 18, 48, 0.42);
     color: #fff;
@@ -307,8 +308,13 @@
   }
 
   .dialog-body {
+    flex: 1;
+    min-height: 0;
     padding: 20px 26px 26px;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
     display: flex;
     flex-direction: column;
     gap: 20px;
@@ -446,6 +452,15 @@
   }
 
   @media (max-width: 640px) {
+    .dialog-backdrop {
+      padding: 10px;
+    }
+
+    .legend-dialog {
+      max-height: min(90dvh, 90vh);
+      border-radius: 22px;
+    }
+
     .hero-left {
       width: 102px;
       padding: 12px;

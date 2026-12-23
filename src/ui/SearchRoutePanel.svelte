@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { appState } from '../core/layerStore.svelte';
   import type {
     LineInfo,
@@ -92,16 +93,21 @@
   let isDraggingSheet = $state(false);
 
   // Always sync input text cleanly whenever origin/destination IDs change externally (e.g. clicking map stations!)
+  // Use untrack for activeInput so focusing/typing in the input never retriggers this effect and clears focus state.
   $effect(() => {
     const oid = appState.originStationId;
     originQuery = oid !== null ? (net.stations[oid]?.name ?? '') : '';
-    if (activeInput === 'origin') activeInput = null;
+    untrack(() => {
+      if (activeInput === 'origin') activeInput = null;
+    });
   });
 
   $effect(() => {
     const did = appState.destinationStationId;
     destQuery = did !== null ? (net.stations[did]?.name ?? '') : '';
-    if (activeInput === 'dest') activeInput = null;
+    untrack(() => {
+      if (activeInput === 'dest') activeInput = null;
+    });
   });
 
   const primaryRouteColor = $derived.by(() => {
@@ -280,6 +286,13 @@
           placeholder="输入起点站（或点击地图站点）"
           bind:value={originQuery}
           onfocus={() => (activeInput = 'origin')}
+          oninput={() => (activeInput = 'origin')}
+          onkeydown={(e) => {
+            if (e.key === 'Escape') activeInput = null;
+            else if (e.key === 'Enter' && activeInput === 'origin' && filteredStations.length > 0) {
+              pickStation(filteredStations[0]);
+            }
+          }}
         />
       </div>
       <div class={['field', { focused: activeInput === 'dest' }]}>
@@ -289,6 +302,13 @@
           placeholder="输入终点站"
           bind:value={destQuery}
           onfocus={() => (activeInput = 'dest')}
+          oninput={() => (activeInput = 'dest')}
+          onkeydown={(e) => {
+            if (e.key === 'Escape') activeInput = null;
+            else if (e.key === 'Enter' && activeInput === 'dest' && filteredStations.length > 0) {
+              pickStation(filteredStations[0]);
+            }
+          }}
         />
       </div>
     </div>
@@ -380,7 +400,7 @@
             {#if plan.isWalkOnly}
               直接步行 · {plan.totalDistanceMeters} m
             {:else}
-              {formatDistanceKm(plan.totalDistanceMeters)} · {plan.transferCount === 0 ? '直达' : `${plan.transferCount}换乘`}{#if plan.totalWaitSec >= 60} · 另候车 {Math.round(plan.totalWaitSec / 60)} 分{/if}
+              {formatDistanceKm(plan.totalDistanceMeters)} · {plan.transferCount === 0 ? '直达' : `${plan.transferCount}换乘`}{#if plan.totalWaitSec >= 60} · 另候车 {Math.round(plan.totalWaitSec / 60)} 分{/if}{#if plan.legs.some((l) => l.serviceStatus === 'ended')} · <span class="meta-ended">{plan.legs.every((l) => l.serviceStatus === 'ended') ? '已结束营运' : '含已停运段'}</span>{:else if plan.legs.some((l) => l.serviceStatus === 'not_started')} · <span class="meta-not-started">未到首班</span>{/if}
             {/if}
           </span>
         </button>
@@ -450,7 +470,7 @@
               </div>
             </div>
           {:else}
-            <div class="leg-card" style:--leg-col={item.lineColor}>
+            <div class={['leg-card', { ended: item.leg.serviceStatus === 'ended' }]} style:--leg-col={item.lineColor}>
               <div class="leg-accent"></div>
               <div class="leg-content">
                 <div class="leg-head">
@@ -488,6 +508,25 @@
                     <span class="leg-time tabular-nums">
                       {#if item.leg.waitSec >= 60}<span class="wait-inline">候车{Math.round(item.leg.waitSec / 60)}分</span> · {/if}{formatClockHM(item.leg.departSec)}–{formatClockHM(item.leg.arriveSec)}
                     </span>
+                  {:else if item.leg.serviceStatus === 'ended'}
+                    <span
+                      class="service-pill ended tabular-nums"
+                      title={item.leg.serviceHintSec !== undefined
+                        ? `末班车 ${formatClockHM(item.leg.serviceHintSec)} 已发车`
+                        : '今日营运已结束'}
+                    >
+                      已结束营运{#if item.leg.serviceHintSec !== undefined} · 末班 {formatClockHM(item.leg.serviceHintSec)}{/if}
+                    </span>
+                  {:else if item.leg.serviceStatus === 'not_started'}
+                    <span class="service-pill not-started tabular-nums">
+                      未开行{#if item.leg.serviceHintSec !== undefined} · 首班 {formatClockHM(item.leg.serviceHintSec)}{/if}
+                    </span>
+                  {:else if item.leg.serviceStatus === 'gap'}
+                    <span class="service-pill gap tabular-nums">
+                      暂歇{#if item.leg.serviceHintSec !== undefined} · 下班 {formatClockHM(item.leg.serviceHintSec)}{/if}
+                    </span>
+                  {:else if item.leg.serviceStatus === 'no_timetable'}
+                    <span class="service-pill muted">暂无时刻表</span>
                   {/if}
                 </div>
 
@@ -726,6 +765,7 @@
     align-items: center;
     gap: 6px;
     flex-wrap: nowrap;
+    flex-shrink: 0;
   }
 
   .time-chip {
@@ -827,6 +867,10 @@
     border: 1px solid var(--md-outline-variant);
     max-height: 230px;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+    flex-shrink: 0;
   }
 
   .suggestions button {
@@ -865,6 +909,9 @@
     gap: 8px;
     overflow-x: auto;
     overflow-y: visible;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+    -webkit-overflow-scrolling: touch;
     padding-bottom: 2px;
     flex-shrink: 0;
   }
@@ -919,6 +966,7 @@
     justify-content: space-between;
     gap: 8px;
     width: 100%;
+    flex-shrink: 0;
     padding: 6px 10px 6px 12px;
     border-radius: 14px;
     border: 1px solid var(--md-outline-variant);
@@ -1041,6 +1089,8 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -1054,6 +1104,11 @@
     overflow: hidden;
     background: var(--md-surface-low);
     border: 1px solid var(--md-outline-variant);
+  }
+
+  .leg-card.ended {
+    border-style: dashed;
+    border-color: rgba(220, 38, 38, 0.38);
   }
 
   .leg-accent {
@@ -1109,6 +1164,7 @@
   .leg-endpoints {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 4px;
     font-size: 13.5px;
     font-weight: 600;
@@ -1134,6 +1190,67 @@
   .wait-inline {
     font-weight: 700;
     color: var(--md-primary);
+  }
+
+  .meta-ended {
+    color: #dc2626;
+    font-weight: 700;
+  }
+
+  .meta-not-started {
+    color: #b45309;
+    font-weight: 700;
+  }
+
+  :global(:root[data-theme='dark']) .meta-ended {
+    color: #fca5a5;
+  }
+
+  :global(:root[data-theme='dark']) .meta-not-started {
+    color: #fcd34d;
+  }
+
+  .service-pill {
+    margin-left: auto;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .service-pill.ended {
+    background: rgba(220, 38, 38, 0.13);
+    color: #b91c1c;
+    border: 1px solid rgba(220, 38, 38, 0.34);
+  }
+
+  .service-pill.not-started {
+    background: rgba(217, 119, 6, 0.14);
+    color: #b45309;
+    border: 1px solid rgba(217, 119, 6, 0.36);
+  }
+
+  .service-pill.gap {
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+  }
+
+  .service-pill.muted {
+    background: var(--md-surface-highest);
+    color: var(--md-on-surface-variant);
+  }
+
+  :global(:root[data-theme='dark']) .service-pill.ended {
+    background: rgba(248, 113, 113, 0.18);
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.42);
+  }
+
+  :global(:root[data-theme='dark']) .service-pill.not-started {
+    background: rgba(251, 191, 36, 0.18);
+    color: #fcd34d;
+    border-color: rgba(251, 191, 36, 0.4);
   }
 
   .track-btn {
@@ -1420,7 +1537,7 @@
       bottom: calc(72px + env(safe-area-inset-bottom, 0px));
       width: 100%;
       height: var(--sheet-h, 62vh);
-      max-height: 82vh;
+      max-height: min(82dvh, 82vh);
       border-radius: 28px 28px 0 0;
       transform: translateY(115%);
       opacity: 0;
@@ -1442,6 +1559,7 @@
       align-items: center;
       justify-content: center;
       position: relative;
+      flex-shrink: 0;
       padding: 6px 0 8px;
       touch-action: none;
       cursor: grab;

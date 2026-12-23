@@ -397,5 +397,24 @@ describe('Beijing Rail Time Map core invariants', () => {
     expect(loopPlans[0].legs[0].direction).not.toBe('外环');
     expect(loopPlans[0].totalWaitSec).toBeLessThan(1200);
     expect(loopPlans[0].legs[0].isShortTurn && loopPlans[0].legs[0].terminusStationId === jishuitan.id).toBeFalsy();
+
+    // Regression: integrated metro fare must use shortest integrated path distance across all candidates
+    const changping = net.stations.find((s) => s.name === '昌平')!;
+    const jianguomen = net.stations.find((s) => s.name === '建国门')!;
+    const cpPlans = planner.planRoutes(changping.id, jianguomen.id, weekdayTt, 9 * 3600);
+    const pureMetroCpPlans = cpPlans.filter((p) => !p.fareParts.some((f) => f.separate));
+    expect(pureMetroCpPlans.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(pureMetroCpPlans.map((p) => p.fareYuan)).size).toBe(1);
+    expect(pureMetroCpPlans[0].fareYuan).toBe(7);
+
+    // Regression: late-night unbound legs must be marked with serviceStatus='ended' and last-train hint
+    const cpxsk = net.stations.find((s) => s.name === '昌平西山口')!;
+    const sdrjy = net.stations.find((s) => s.name === '上地软件园')!;
+    const latePlans = planner.planRoutes(cpxsk.id, sdrjy.id, weekdayTt, 23 * 3600 + 46 * 60);
+    expect(latePlans.length).toBeGreaterThanOrEqual(1);
+    expect(latePlans[0].legs.some((l) => l.serviceStatus === 'ended')).toBe(true);
+    expect(
+      latePlans[0].legs.every((l) => l.departSec !== undefined || l.serviceStatus !== undefined),
+    ).toBe(true);
   });
 });

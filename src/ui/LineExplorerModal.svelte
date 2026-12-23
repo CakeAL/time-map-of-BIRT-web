@@ -176,7 +176,10 @@
     appState.explorerLineCode = code;
     reversed = false;
     selectedBranch = 'main';
-    if (axisEl) axisEl.scrollLeft = 0;
+    if (axisEl) {
+      axisEl.scrollLeft = 0;
+      axisEl.scrollTop = 0;
+    }
   }
 
   function close() {
@@ -190,7 +193,7 @@
   }
 
   function onAxisWheel(e: WheelEvent) {
-    if (!axisEl) return;
+    if (!axisEl || window.innerWidth < 768) return;
     if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
       e.preventDefault();
       axisEl.scrollLeft += e.deltaY * 1.15;
@@ -251,7 +254,7 @@
             <img src="./assets/icon-scallop-ring.svg" alt="" class="lx-ring-icon" />
             <div>
               <h2>线路图鉴 · 单线区间用时</h2>
-              <p>点击任意线路进入原稿风格横轴纵览，点击站点即可在地图上精准定位</p>
+              <p>点击任意线路进入原稿风格区间纵览，点击站点即可在地图上精准定位</p>
             </div>
           </div>
           <button class="lx-close light" onclick={close} aria-label="关闭">
@@ -383,6 +386,7 @@
                         stroke-linecap="round"
                       />
                     </svg>
+                    <div class="v-rail-sub" aria-hidden="true"></div>
                     <!-- Authentic BJMINI.ai 6-lobe stroked suburban time shield sitting neatly above the rail -->
                     <div class="h-sub-shield tabular-nums" title={`市郊站间用时 ${node.intervalMinFromPrev} 分钟`}>
                       <svg viewBox={AI_SUBURBAN_TIME_SHIELD_VIEWBOX} class="h-qf-svg" aria-hidden="true">
@@ -406,11 +410,24 @@
                       <span class="h-qf-num">{node.intervalMinFromPrev}</span>
                     </div>
                   {/if}
+                  <span class="v-seg-meta tabular-nums">
+                    {node.intervalMinFromPrev} 分钟{#if node.distFromPrevM > 0} · {formatDistanceKm(node.distFromPrevM)}{/if}
+                  </span>
                 </div>
               {/if}
 
-              <div class="h-node">
-                <!-- Top: Cumulative Time Pill -->
+              <div
+                class={[
+                  'h-node',
+                  {
+                    'has-prev': idx > 0,
+                    'has-next':
+                      idx < lineSchematic.nodes.length - 1 ||
+                      (activeLine.isLoop && lineSchematic.loopCloseMin > 0),
+                  },
+                ]}
+              >
+                <!-- Top (Desktop) / Left (Mobile): Cumulative Time Pill -->
                 <span class="cum-min tabular-nums">
                   {idx === 0 ? '始发' : `+${node.cumMin}分`}
                 </span>
@@ -452,39 +469,41 @@
                   {/if}
                 </button>
 
-                <!-- Bottom: Station Name + English + Transfer Pills + Timetable Shortcut -->
-                <button class="st-label-btn" onclick={() => handleStationClick(node.station.id)}>
-                  <strong class="st-zh">{node.station.name}</strong>
-                  {#if node.station.enName}
-                    <span class="st-en">{node.station.enName}</span>
+                <!-- Bottom (Desktop) / Right (Mobile): Station Name + English + Transfer Pills + Timetable Shortcut -->
+                <div class="st-info">
+                  <button class="st-label-btn" onclick={() => handleStationClick(node.station.id)}>
+                    <strong class="st-zh">{node.station.name}</strong>
+                    {#if node.station.enName}
+                      <span class="st-en">{node.station.enName}</span>
+                    {/if}
+                  </button>
+
+                  {#if node.otherLines.length > 0}
+                    <div class="xfer-badges">
+                      {#each node.otherLines as ol (ol.code)}
+                        <button
+                          class="xfer-pill"
+                          style:background={lineBg(ol)}
+                          style:color={lineFg(ol)}
+                          onclick={() => openLine(ol.code)}
+                          title={`切换到 ${ol.name}`}
+                        >
+                          {ol.shortName}
+                        </button>
+                      {/each}
+                    </div>
                   {/if}
-                </button>
 
-                {#if node.otherLines.length > 0}
-                  <div class="xfer-badges">
-                    {#each node.otherLines as ol (ol.code)}
-                      <button
-                        class="xfer-pill"
-                        style:background={lineBg(ol)}
-                        style:color={lineFg(ol)}
-                        onclick={() => openLine(ol.code)}
-                        title={`切换到 ${ol.name}`}
-                      >
-                        {ol.shortName}
-                      </button>
-                    {/each}
-                  </div>
-                {/if}
-
-                <button
-                  class="tt-mini-btn"
-                  onclick={() => {
-                    close();
-                    onOpenTimetable(node.station.id, activeLine.code);
-                  }}
-                >
-                  时刻表
-                </button>
+                  <button
+                    class="tt-mini-btn"
+                    onclick={() => {
+                      close();
+                      onOpenTimetable(node.station.id, activeLine.code);
+                    }}
+                  >
+                    时刻表
+                  </button>
+                </div>
               </div>
             {/each}
 
@@ -497,6 +516,7 @@
                   </svg>
                   <span class="h-qf-num">{lineSchematic.loopCloseMin}</span>
                 </div>
+                <span class="v-seg-meta tabular-nums">{lineSchematic.loopCloseMin} 分钟 · 环线衔接</span>
               </div>
               <div class="loop-cap">↺ 环行回 {lineSchematic.nodes[0]?.station.name}</div>
             {/if}
@@ -560,6 +580,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-shrink: 0;
     gap: 12px;
     padding: 18px 22px;
     color: #fff;
@@ -615,8 +636,13 @@
   }
 
   .lx-grid-body {
+    flex: 1;
+    min-height: 0;
     padding: 18px 22px 24px;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -704,6 +730,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-shrink: 0;
     flex-wrap: wrap;
     gap: 12px;
     padding: 16px 20px;
@@ -806,6 +833,9 @@
 
   /* Horizontal Schematic Stage */
   .axis-stage {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
     padding: 16px 20px 22px;
     display: flex;
     flex-direction: column;
@@ -816,6 +846,10 @@
     display: flex;
     align-items: flex-start;
     overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior: contain;
+    touch-action: pan-x;
+    -webkit-overflow-scrolling: touch;
     padding: 22px 18px 20px;
     border-radius: 20px;
     background: #ffffff;
@@ -825,6 +859,20 @@
       linear-gradient(to right, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
     background-size: 32px 32px;
+  }
+
+  .v-rail-sub,
+  .v-seg-meta {
+    display: none;
+  }
+
+  .st-info {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
   }
 
   :global(:root[data-theme='dark']) .h-axis {
@@ -1076,6 +1124,23 @@
   }
 
   @media (max-width: 767px) {
+    .lx-backdrop {
+      padding: 10px;
+    }
+
+    .lx-modal {
+      max-height: min(90dvh, 90vh);
+      border-radius: 24px;
+    }
+
+    .lx-grid-head {
+      padding: 14px 16px;
+    }
+
+    .lx-grid-head h2 {
+      font-size: 19px;
+    }
+
     .line-tile-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -1084,8 +1149,257 @@
       padding: 14px;
     }
 
+    /* Compact Mobile Detail Hero */
+    .lx-detail-hero {
+      position: relative;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      padding: 12px 14px;
+    }
+
+    .lx-detail-hero .lx-close {
+      position: absolute;
+      top: 12px;
+      right: 14px;
+    }
+
+    .hero-left-group {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      align-items: center;
+      gap: 8px 10px;
+      padding-right: 44px;
+      width: 100%;
+    }
+
+    .hero-left-group .back-btn {
+      grid-column: 1 / -1;
+      justify-self: start;
+      height: 30px;
+      font-size: 12px;
+    }
+
+    .lx-detail-hero h2 {
+      font-size: 18px;
+    }
+
+    .lx-detail-hero p {
+      font-size: 11.5px;
+    }
+
+    .hero-right-group {
+      width: 100%;
+      gap: 8px;
+    }
+
+    .dir-flip-btn {
+      max-width: 100%;
+      height: 32px;
+      font-size: 12px;
+    }
+
+    .dir-flip-btn span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .axis-scroll-btns {
+      display: none;
+    }
+
+    /* Vertical Schematic Timeline on Mobile */
     .axis-stage {
-      padding: 12px;
+      padding: 10px 12px 12px;
+    }
+
+    .h-axis,
+    .h-axis.suburban {
+      flex: 1;
+      min-height: 0;
+      flex-direction: column;
+      align-items: stretch;
+      overflow-x: hidden;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      touch-action: pan-y;
+      -webkit-overflow-scrolling: touch;
+      padding: 16px 14px 20px;
+      border-radius: 18px;
+    }
+
+    .h-node {
+      position: relative;
+      display: grid;
+      grid-template-columns: 52px 34px minmax(0, 1fr);
+      align-items: center;
+      column-gap: 10px;
+      width: 100%;
+      flex-shrink: 0;
+      padding: 6px 0;
+    }
+
+    .h-node.has-prev::before,
+    .h-node.has-next::after {
+      content: '';
+      position: absolute;
+      left: 79px;
+      width: 9px;
+      transform: translateX(-50%);
+      background: var(--line-hex);
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    .h-node.has-prev::before {
+      top: 0;
+      bottom: 50%;
+    }
+
+    .h-node.has-next::after {
+      top: 50%;
+      bottom: 0;
+    }
+
+    .h-axis.suburban .h-node.has-prev::before,
+    .h-axis.suburban .h-node.has-next::after {
+      box-shadow: 0 0 0 2px var(--sym-halo);
+      background:
+        repeating-linear-gradient(
+          180deg,
+          var(--sym-bg) 0 8px,
+          transparent 8px 16px
+        )
+          center / 3.2px 100% no-repeat,
+        var(--line-hex);
+    }
+
+    .cum-min {
+      grid-column: 1;
+      justify-self: end;
+      white-space: nowrap;
+      font-size: 10.5px;
+      padding: 0 7px;
+    }
+
+    .station-hit {
+      grid-column: 2;
+      justify-self: center;
+    }
+
+    .st-info {
+      grid-column: 3;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      column-gap: 8px;
+      row-gap: 5px;
+      min-width: 0;
+    }
+
+    .st-label-btn {
+      align-items: flex-start;
+      text-align: left;
+      padding: 0;
+      min-width: 0;
+    }
+
+    .st-zh {
+      font-size: 14px;
+      word-break: break-word;
+    }
+
+    .st-en {
+      font-size: 10.5px;
+      max-width: 100%;
+    }
+
+    .xfer-badges {
+      grid-column: 1 / -1;
+      justify-content: flex-start;
+    }
+
+    .tt-mini-btn {
+      grid-column: 2;
+      grid-row: 1;
+      justify-self: end;
+      padding: 5px 10px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .h-seg {
+      display: grid;
+      grid-template-columns: 52px 34px minmax(0, 1fr);
+      align-items: center;
+      column-gap: 10px;
+      width: 100%;
+      height: 40px;
+      margin: 0;
+      flex-shrink: 0;
+    }
+
+    .h-rail {
+      left: 79px;
+      right: auto;
+      top: 0;
+      bottom: 0;
+      width: 9px;
+      height: auto;
+      transform: translateX(-50%);
+    }
+
+    .h-rail.loop-dash {
+      background: repeating-linear-gradient(
+        180deg,
+        var(--line-hex) 0 8px,
+        transparent 8px 14px
+      );
+    }
+
+    .h-rail-sub-svg {
+      display: none;
+    }
+
+    .v-rail-sub {
+      display: block;
+      position: absolute;
+      left: 79px;
+      top: 0;
+      bottom: 0;
+      width: 9px;
+      transform: translateX(-50%);
+      box-shadow: 0 0 0 2px var(--sym-halo);
+      background:
+        repeating-linear-gradient(
+          180deg,
+          var(--sym-bg) 0 8px,
+          transparent 8px 16px
+        )
+          center / 3.2px 100% no-repeat,
+        var(--line-hex);
+    }
+
+    .h-quatrefoil,
+    .h-sub-shield {
+      grid-column: 2;
+      justify-self: center;
+      transform: none;
+    }
+
+    .v-seg-meta {
+      display: block;
+      grid-column: 3;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--md-on-surface-variant);
+      opacity: 0.78;
+    }
+
+    .loop-cap {
+      align-self: stretch;
+      margin: 8px 0 0;
+      text-align: center;
     }
   }
 </style>

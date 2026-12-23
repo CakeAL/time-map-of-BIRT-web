@@ -1,5 +1,6 @@
-import { calculateRouteFare } from './fareCalculator';
+import { calculateRouteFare, SEPARATE_FARE_LINES } from './fareCalculator';
 import type {
+  LegServiceStatus,
   NetworkData,
   RouteLegStopStep,
   RouteLegSummary,
@@ -41,6 +42,7 @@ export class RoutePlanner {
   private readonly edgeDisplayMin: Int16Array;
   private readonly transferLookup = new Map<string, TransferAdj>();
   private readonly virtualAdj: Map<number, TransferAdj[]> = new Map();
+  private readonly minIntegratedDistCache = new Map<string, number | null>();
 
   constructor(net: NetworkData) {
     this.net = net;
@@ -398,9 +400,14 @@ export class RoutePlanner {
         trainNo?: string;
         terminusStationId: number;
       } | null = null;
+      let serviceStatus: LegServiceStatus | undefined;
+      let serviceHintSec: number | undefined;
 
       if (tt) {
-        matchedTrip = this.findNextConnectingTrip(tt, lineCode, legStops, curClock);
+        const lookup = this.findNextConnectingTrip(tt, lineCode, legStops, curClock);
+        matchedTrip = lookup.trip;
+        serviceStatus = lookup.serviceStatus;
+        serviceHintSec = lookup.serviceHintSec;
       }
 
       if (matchedTrip) {
@@ -463,6 +470,8 @@ export class RoutePlanner {
           durationSec: legAiDurSec,
           waitSec,
           distanceMeters: legDist,
+          serviceStatus,
+          serviceHintSec,
           stops,
         });
         totalDurationSec += legAiDurSec;
@@ -473,7 +482,9 @@ export class RoutePlanner {
 
     const isWalkOnly = legs.length === 0 && segments.length > 0;
     if (isWalkOnly) transferCount = 0;
-    const { fareYuan, fareParts } = calculateRouteFare(this.net, legs);
+    const { fareYuan, fareParts } = calculateRouteFare(this.net, legs, (fromId, toId) =>
+      this.getShortestIntegratedDistance(fromId, toId),
+    );
     const sig = isWalkOnly
       ? `WALK:${originId}-${destId}`
       : legs.map((l) => `${l.lineCode}:${l.fromStationId}-${l.toStationId}`).join('|');
@@ -500,6 +511,7 @@ export class RoutePlanner {
   /**
    * Finds the earliest real timetable trip on `lineCode` departing `legStops[0]` at >= `readyClockSec`
    * that actually reaches `legStops[last]` (automatically filtering out short-turn 区间车 that stop early!).
+   * When no trip is found within 1 hour, classifies whether service has ended, hasn't started, has a long gap, or lacks timetable data.
    */
   private findNextConnectingTrip(
     tt: TimetableDataset,
@@ -507,21 +519,78 @@ export class RoutePlanner {
     legStops: number[],
     readyClockSec: number,
   ): {
-    tripIndex: number;
-    direction: string;
-    departSec: number;
-    arriveSec: number;
-    waitSec: number;
-    isShortTurn: boolean;
-    isExpress: boolean;
-    trainNo?: string;
-    terminusStationId: number;
-  } | null {
+    trip: {
+      tripIndex: number;
+      direction: string;
+      departSec: number;
+      arriveSec: number;
+      waitSec: number;
+      isShortTurn: boolean;
+      isExpress: boolean;
+      trainNo?: string;
+      terminusStationId: number;
+    } | null;
+    serviceStatus?: LegServiceStatus;
+    serviceHintSec?: number;
+  } {
     const boardSt = legStops[0];
     const nextSt = legStops[1];
     const alightSt = legStops[legStops.length - 1];
     const byDir = tt.stationIndex.get(boardSt)?.get(lineCode);
-    if (!byDir) return null;
+    if (!byDir || byDir.size === 0) return { trip: null, serviceStatus: 'no_timetable' };
+
+    const evaluateDeparture = (dep: {
+      tripIndex: number;
+      patternId: number;
+      isTerminusOnly?: boolean;
+      isShortTurn: boolean;
+      terminusStationId: number;
+    }): { departSec: number; arriveSec: number } | null => {
+      // Never board a loop-line depot-return arrival entry (clearing passengers at depot!)
+      if (dep.isTerminusOnly) return null;
+      const pat = tt.patterns[dep.patternId];
+      const stIds = pat.stationIds;
+      const boardIdx = stIds.indexOf(boardSt);
+      if (boardIdx < 0 || boardIdx + 1 >= stIds.length) return null;
+
+      // Skip express trains that do NOT stop at alightSt!
+      if (pat.skipSet?.has(alightSt) || pat.skipStationIds?.includes(alightSt)) return null;
+
+      // Ensure the trip departs in the intended direction (guards against wrong-way short-turn
+      // trips on loop lines and wrong-way loop paths!)
+      if (!pat.isExpress && stIds[boardIdx + 1] !== nextSt) return null;
+
+      const off = tt.tripStopOffset[dep.tripIndex];
+      const startSec = tt.tripStartSec[dep.tripIndex];
+      const departSec = startSec + tt.stopRelSec[off + boardIdx];
+      let arriveSec = -1;
+
+      const alightIdx = stIds.indexOf(alightSt, boardIdx + 1);
+      if (alightIdx >= 0) {
+        if (pat.isExpress && alightIdx - boardIdx > legStops.length + 3) return null;
+        arriveSec = startSec + tt.stopRelSec[off + alightIdx];
+      } else if (pat.isLoop && stIds[0] === stIds[stIds.length - 1]) {
+        // Seamless loop seam wrap (e.g. M2 内环 西直门[17] -> 积水潭[0] -> 东直门[4]!):
+        // Verify next lap does not terminate early before reaching wrapIdx!
+        const wrapIdx = stIds.indexOf(alightSt);
+        if (wrapIdx < 0 || wrapIdx >= boardIdx) return null;
+        if (
+          pat.loopCutoffStopIdx !== undefined &&
+          boardIdx >= pat.loopCutoffStopIdx &&
+          pat.loopNextTerminusId !== undefined
+        ) {
+          const nextTermIdx = stIds.indexOf(pat.loopNextTerminusId);
+          if (nextTermIdx >= 0 && wrapIdx > nextTermIdx) return null;
+        }
+        const toSeamSec = tt.stopRelSec[off + stIds.length - 1] - tt.stopRelSec[off + boardIdx];
+        const fromSeamSec = tt.stopRelSec[off + wrapIdx];
+        arriveSec = departSec + toSeamSec + fromSeamSec;
+      } else {
+        return null;
+      }
+
+      return { departSec, arriveSec };
+    };
 
     let best: {
       tripIndex: number;
@@ -548,58 +617,19 @@ export class RoutePlanner {
       // Check up to 24 upcoming departures in this direction
       for (let k = lo; k < Math.min(deps.length, lo + 24); k++) {
         const dep = deps[k];
-        // Never board a loop-line depot-return arrival entry (clearing passengers at depot!)
-        if (dep.isTerminusOnly) continue;
-        const pat = tt.patterns[dep.patternId];
-        const stIds = pat.stationIds;
-        const boardIdx = stIds.indexOf(boardSt);
-        if (boardIdx < 0 || boardIdx + 1 >= stIds.length) continue;
+        const timing = evaluateDeparture(dep);
+        if (!timing) continue;
 
-        // Skip express trains that do NOT stop at alightSt!
-        if (pat.skipSet?.has(alightSt) || pat.skipStationIds?.includes(alightSt)) continue;
-
-        // Ensure the trip departs in the intended direction (guards against wrong-way short-turn
-        // trips on loop lines and wrong-way loop paths!)
-        if (!pat.isExpress && stIds[boardIdx + 1] !== nextSt) continue;
-
-        const off = tt.tripStopOffset[dep.tripIndex];
-        const startSec = tt.tripStartSec[dep.tripIndex];
-        const departSec = startSec + tt.stopRelSec[off + boardIdx];
-        let arriveSec = -1;
-
-        const alightIdx = stIds.indexOf(alightSt, boardIdx + 1);
-        if (alightIdx >= 0) {
-          if (pat.isExpress && alightIdx - boardIdx > legStops.length + 3) continue;
-          arriveSec = startSec + tt.stopRelSec[off + alightIdx];
-        } else if (pat.isLoop && stIds[0] === stIds[stIds.length - 1]) {
-          // Seamless loop seam wrap (e.g. M2 内环 西直门[17] -> 积水潭[0] -> 东直门[4]!):
-          // Verify next lap does not terminate early before reaching wrapIdx!
-          const wrapIdx = stIds.indexOf(alightSt);
-          if (wrapIdx < 0 || wrapIdx >= boardIdx) continue;
-          if (
-            pat.loopCutoffStopIdx !== undefined &&
-            boardIdx >= pat.loopCutoffStopIdx &&
-            pat.loopNextTerminusId !== undefined
-          ) {
-            const nextTermIdx = stIds.indexOf(pat.loopNextTerminusId);
-            if (nextTermIdx >= 0 && wrapIdx > nextTermIdx) continue;
-          }
-          const toSeamSec = tt.stopRelSec[off + stIds.length - 1] - tt.stopRelSec[off + boardIdx];
-          const fromSeamSec = tt.stopRelSec[off + wrapIdx];
-          arriveSec = departSec + toSeamSec + fromSeamSec;
-        } else {
-          continue;
-        }
-
-        const waitSec = Math.max(0, departSec - readyClockSec);
+        const waitSec = Math.max(0, timing.departSec - readyClockSec);
         if (waitSec > 3600) break;
 
-        if (!best || arriveSec < best.arriveSec) {
+        if (!best || timing.arriveSec < best.arriveSec) {
+          const pat = tt.patterns[dep.patternId];
           best = {
             tripIndex: dep.tripIndex,
             direction: dir,
-            departSec,
-            arriveSec,
+            departSec: timing.departSec,
+            arriveSec: timing.arriveSec,
             waitSec,
             isShortTurn: dep.isShortTurn,
             isExpress: pat.isExpress,
@@ -611,7 +641,117 @@ export class RoutePlanner {
       }
     }
 
-    return best;
+    if (best) return { trip: best };
+
+    // No connecting trip found within 1 hour: classify accurately (ended / not_started / gap / no_timetable)
+    let firstValidDepartSec: number | null = null;
+    let lastValidDepartSec: number | null = null;
+    let nextLaterDepartSec: number | null = null;
+
+    for (const deps of byDir.values()) {
+      for (let k = 0; k < deps.length; k++) {
+        const timing = evaluateDeparture(deps[k]);
+        if (!timing) continue;
+        if (firstValidDepartSec === null || timing.departSec < firstValidDepartSec) {
+          firstValidDepartSec = timing.departSec;
+        }
+        if (lastValidDepartSec === null || timing.departSec > lastValidDepartSec) {
+          lastValidDepartSec = timing.departSec;
+        }
+        if (
+          timing.departSec >= readyClockSec &&
+          (nextLaterDepartSec === null || timing.departSec < nextLaterDepartSec)
+        ) {
+          nextLaterDepartSec = timing.departSec;
+        }
+      }
+    }
+
+    if (nextLaterDepartSec !== null) {
+      if (firstValidDepartSec !== null && readyClockSec < firstValidDepartSec) {
+        return { trip: null, serviceStatus: 'not_started', serviceHintSec: firstValidDepartSec };
+      }
+      return { trip: null, serviceStatus: 'gap', serviceHintSec: nextLaterDepartSec };
+    }
+    if (lastValidDepartSec !== null) {
+      return { trip: null, serviceStatus: 'ended', serviceHintSec: lastValidDepartSec };
+    }
+    return { trip: null, serviceStatus: 'no_timetable' };
+  }
+
+  /**
+   * Computes shortest physical distance (meters) between two stations inside the integrated Beijing metro network.
+   * Matches real Beijing Subway gate billing: all integrated paths between the same entry/exit charge the minimum fare.
+   */
+  private getShortestIntegratedDistance(fromId: number, toId: number): number | null {
+    if (fromId === toId) return 0;
+    const cacheKey = fromId < toId ? `${fromId}|${toId}` : `${toId}|${fromId}`;
+    if (this.minIntegratedDistCache.has(cacheKey)) {
+      return this.minIntegratedDistCache.get(cacheKey)!;
+    }
+
+    const n = this.net.stations.length;
+    const dist = new Float64Array(n);
+    dist.fill(Infinity);
+    dist[fromId] = 0;
+
+    // Tiny binary min-heap keyed by stationId -> distance (meters)
+    const heapSt: number[] = [fromId];
+    const heapDist: number[] = [0];
+    let found: number | null = null;
+
+    while (heapSt.length > 0) {
+      const u = heapSt[0];
+      const d = heapDist[0];
+      const ls = heapSt.pop()!;
+      const ld = heapDist.pop()!;
+      if (heapSt.length > 0) {
+        heapSt[0] = ls;
+        heapDist[0] = ld;
+        let i = 0;
+        const len = heapSt.length;
+        while (true) {
+          let s = i;
+          const l = i * 2 + 1;
+          const r = l + 1;
+          if (l < len && heapDist[l] < heapDist[s]) s = l;
+          if (r < len && heapDist[r] < heapDist[s]) s = r;
+          if (s === i) break;
+          [heapSt[i], heapSt[s]] = [heapSt[s], heapSt[i]];
+          [heapDist[i], heapDist[s]] = [heapDist[s], heapDist[i]];
+          i = s;
+        }
+      }
+
+      if (d > dist[u]) continue;
+      if (u === toId) {
+        found = d;
+        break;
+      }
+
+      const adj = this.rideAdj[u];
+      for (let i = 0; i < adj.length; i++) {
+        const e = adj[i];
+        if (SEPARATE_FARE_LINES.has(e.lineCode)) continue;
+        const nd = d + e.distanceMeters;
+        if (nd < dist[e.toStationId]) {
+          dist[e.toStationId] = nd;
+          let k = heapSt.length;
+          heapSt.push(e.toStationId);
+          heapDist.push(nd);
+          while (k > 0) {
+            const p = (k - 1) >> 1;
+            if (heapDist[p] <= heapDist[k]) break;
+            [heapSt[p], heapSt[k]] = [heapSt[k], heapSt[p]];
+            [heapDist[p], heapDist[k]] = [heapDist[k], heapDist[p]];
+            k = p;
+          }
+        }
+      }
+    }
+
+    this.minIntegratedDistCache.set(cacheKey, found);
+    return found;
   }
 
   /** Compute up to 3–4 distinct recommended routes (Fastest / Fewest Transfers / Less Walking / Alt) */

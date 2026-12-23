@@ -1,6 +1,5 @@
 import type {
   CalendarType,
-  FontScalePreset,
   MobileTab,
   RoutePlan,
   SpeedOption,
@@ -28,16 +27,13 @@ export class AppStateStore {
   showIntervalTimes = $state(true);
   showLiveTrains = $state(false);
   showSuburbanRail = $state(true);
-  showStationLabels = $state(true);
-  showVirtualTransfers = $state(true);
   showGrid = $state(true);
   showDecorations = $state(true);
   /** In route mode with live trains active, hide unrelated trains by default so boarded trains stay crystal clear */
   onlyRouteTrains = $state(true);
 
-  // === Theme & Typography ===
+  // === Theme ===
   darkMode = $state(detectInitialDark());
-  fontScale = $state<FontScalePreset>('standard');
 
   // === Clock & Timetable Controls ===
   calendar = $state<CalendarType>(detectInitialCalendar());
@@ -67,10 +63,6 @@ export class AppStateStore {
 
   get activeRoute(): RoutePlan | null {
     return this.routes[this.activeRouteIndex] ?? null;
-  }
-
-  get fontScaleMultiplier(): number {
-    return this.fontScale === 'large' ? 1.38 : this.fontScale === 'medium' ? 1.18 : 1.0;
   }
 
   /** Strict mutual exclusion: enabling Interval Times turns off Live Trains */

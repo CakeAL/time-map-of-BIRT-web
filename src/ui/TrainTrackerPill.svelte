@@ -441,6 +441,10 @@
     display: flex;
     align-items: center;
     overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+    -webkit-overflow-scrolling: touch;
     padding: 4px 6px 2px;
     border-top: 1px dashed var(--md-outline-variant);
     scrollbar-width: thin;

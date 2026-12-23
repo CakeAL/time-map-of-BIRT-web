@@ -81,14 +81,6 @@ export interface VirtualLink {
   walkSec: number;
 }
 
-export interface LineBadgeInfo {
-  x: number;
-  y: number;
-  text: string;
-  bgColor: string;
-  textColor: string;
-}
-
 export interface NetworkData {
   version: string;
   bounds: {
@@ -100,7 +92,6 @@ export interface NetworkData {
   edges: TrackEdge[];
   transfers: TransferRule[];
   virtualLinks: VirtualLink[];
-  lineBadges?: LineBadgeInfo[];
 }
 
 export interface EdgeRuntimeGeom {
@@ -200,6 +191,8 @@ export interface RouteLegStopStep {
   arrivalSec?: number;
 }
 
+export type LegServiceStatus = 'ended' | 'not_started' | 'gap' | 'no_timetable';
+
 export interface RouteLegSummary {
   lineCode: string;
   direction?: string;
@@ -216,6 +209,9 @@ export interface RouteLegSummary {
   isExpress?: boolean;
   trainNo?: string;
   terminusStationId?: number;
+  serviceStatus?: LegServiceStatus;
+  /** Last departure (for ended), first departure (for not_started), or next later departure (for gap) */
+  serviceHintSec?: number;
   stops: RouteLegStopStep[];
 }
 
@@ -249,6 +245,5 @@ export interface RoutePlan {
   tripIndices: Set<number>;
 }
 
-export type FontScalePreset = 'standard' | 'medium' | 'large';
 export type SpeedOption = 1 | 5 | 10 | 20 | 60 | 120;
 export type MobileTab = 'map' | 'route' | 'lines' | 'timetable' | 'legend';

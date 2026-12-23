@@ -32,14 +32,6 @@ export interface PdfStationMarker {
   radius: number;
 }
 
-export interface PdfLineBadge {
-  x: number;
-  y: number;
-  text: string;
-  bgColor: string;
-  textColor: string;
-}
-
 export interface ExtractedAiMap {
   width: number;
   height: number;
@@ -48,8 +40,6 @@ export interface ExtractedAiMap {
   virtualTransfers: PdfStrokePath[];
   stationMarkers: PdfStationMarker[];
   labels: PdfTextItem[];
-  timeLabels: PdfTextItem[];
-  lineBadges: PdfLineBadge[];
 }
 
 interface FontInfo {
@@ -624,89 +614,6 @@ export function extractBjminiAi(filePath: string): ExtractedAiMap {
     }
   }
 
-  // Parse MC4 (线路图标): pair filled badge circles/seals with their line-number text
-  const parseLineBadges = (chunk: string): PdfLineBadge[] => {
-    const texts = parseTexts(chunk).filter(
-      (t) => t.y < 2120 && t.text.length <= 5 && !/Suburban|Railway/i.test(t.text),
-    );
-    const toks = tokenizePdf(chunk);
-    let stack: unknown[] = [];
-    let inArr = false;
-    let arr: string[] = [];
-    let ctm = [1, 0, 0, 1, 0, 0];
-    const ctmStack: number[][] = [];
-    let fillColor = '#EEEEEE';
-    const stateStack: string[] = [];
-    let pts: PdfPoint[] = [];
-    const blobs: Array<{ cx: number; cy: number; color: string }> = [];
-    const xf = (x: number, y: number): PdfPoint => ({
-      x: ctm[0] * x + ctm[2] * y + ctm[4],
-      y: flipY(ctm[1] * x + ctm[3] * y + ctm[5]),
-    });
-    for (const t of toks) {
-      if (t === '[') { inArr = true; arr = []; continue; }
-      if (t === ']') { inArr = false; stack.push(arr); continue; }
-      if (inArr) { arr.push(t); continue; }
-      if (/^[A-Za-z*'"]+$/.test(t)) {
-        if (t === 'q') { ctmStack.push([...ctm]); stateStack.push(fillColor); }
-        else if (t === 'Q') { if (ctmStack.length) ctm = ctmStack.pop()!; if (stateStack.length) fillColor = stateStack.pop()!; }
-        else if (t === 'cm') {
-          const f = Number(stack.pop()), e = Number(stack.pop()), d = Number(stack.pop()),
-            c = Number(stack.pop()), b = Number(stack.pop()), a = Number(stack.pop());
-          ctm = mulMat(ctm, [a, b, c, d, e, f]);
-        } else if (t === 'rg') {
-          const b = Number(stack.pop()), g = Number(stack.pop()), r = Number(stack.pop());
-          fillColor = toHex(r, g, b);
-        } else if (t === 'm' || t === 'l') {
-          const y = Number(stack.pop()), x = Number(stack.pop());
-          pts.push(xf(x, y));
-        } else if (t === 'c') {
-          const y3 = Number(stack.pop()), x3 = Number(stack.pop());
-          stack.pop(); stack.pop(); stack.pop(); stack.pop();
-          pts.push(xf(x3, y3));
-        } else if (t === 'f' || t === 'f*' || t === 'F') {
-          if (pts.length >= 6 && fillColor !== '#FFFFFF') {
-            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-            for (const p of pts) {
-              if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
-              if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
-            }
-            const w = maxX - minX, h = maxY - minY;
-            if (w >= 12 && w <= 42 && h >= 12 && h <= 42) {
-              blobs.push({ cx: round2((minX + maxX) / 2), cy: round2((minY + maxY) / 2), color: fillColor });
-            }
-          }
-          pts = [];
-        } else if (t === 'S' || t === 's' || t === 'n') {
-          pts = [];
-        }
-        stack = [];
-      } else stack.push(t);
-    }
-
-    const badges: PdfLineBadge[] = [];
-    for (const tx of texts) {
-      let best = blobs[0];
-      let bd = Infinity;
-      for (const bl of blobs) {
-        const d = Math.hypot(bl.cx - tx.x, bl.cy - tx.y);
-        if (d < bd) { bd = d; best = bl; }
-      }
-      if (best && bd < 24) {
-        if (!badges.some((b) => Math.hypot(b.x - best.cx, b.y - best.cy) < 10)) {
-          badges.push({
-            x: best.cx,
-            y: best.cy,
-            text: tx.text,
-            bgColor: best.color,
-            textColor: tx.color,
-          });
-        }
-      }
-    }
-    return badges;
-  };
-
   return {
     width: round2(pageW),
     height: round2(pageH),
@@ -715,7 +622,5 @@ export function extractBjminiAi(filePath: string): ExtractedAiMap {
     virtualTransfers: parseStrokedPaths(chunks['MC8'] ?? ''),
     stationMarkers,
     labels: parseTexts(chunks['MC12'] ?? ''),
-    timeLabels: parseTexts(chunks['MC9'] ?? ''),
-    lineBadges: parseLineBadges(chunks['MC4'] ?? ''),
   };
 }
