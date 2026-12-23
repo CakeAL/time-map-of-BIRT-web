@@ -4,9 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 const ALL_OCGS = [92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108];
-// Pure-vector core map layers (excludes bottom banner 93, white bg 94, static grid 95, quick times 101)
+// Pure-vector core map layers (excludes bottom banner 93, white bg 94, static grid 95)
+// OCG 101 = interval times & long-transfer badges; OCG 105 = express-train duration annotations (21, 28, 00...)
 const BASE_ON = [96, 97, 98, 99, 100, 102, 103, 104];
-const TIMES_ON = [101];
+const TIMES_ON = [101, 105];
 
 function patchPdfOcg(raw: Buffer, onIds: number[], outPdf: string): void {
   const latin = raw.toString('latin1');

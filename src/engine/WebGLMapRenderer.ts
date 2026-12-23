@@ -5,8 +5,22 @@ import type {
   RoutePlan,
   StationSymbolType,
 } from '../core/types';
-import { MAX_RENDER_TRAINS, TRAIN_STRIDE } from '../core/trainSimulator';
+import {
+  MAX_RENDER_TRAINS,
+  TRAIN_STRIDE,
+  type SuburbanTrainLabel,
+} from '../core/trainSimulator';
 import type { CameraSpring } from './CameraSpring';
+import {
+  AI_QUATREFOIL_PATH,
+  AI_RAILWAY_STATION_PATH,
+  AI_SCALLOP_SEAL_PATH,
+  AI_TRANSFER_ARROW_BODY_1,
+  AI_TRANSFER_ARROW_BODY_2,
+  AI_TRANSFER_ARROW_COLOR,
+  AI_TRANSFER_ARROW_WING_1,
+  AI_TRANSFER_ARROW_WING_2,
+} from '../ui/aiSymbols';
 import {
   ATLAS_FRAG,
   ATLAS_VERT,
@@ -22,17 +36,17 @@ import {
   TRAIN_VERT,
 } from './shaders';
 
-function hexToRgb01(hex: string): [number, number, number] {
-  const n = parseInt(hex.replace('#', ''), 16);
-  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
-}
-
 function tintWithWhite(hex: string, mixWhite: number): string {
   const n = parseInt(hex.replace('#', ''), 16);
   const r = Math.round(((n >> 16) & 255) * (1 - mixWhite) + 255 * mixWhite);
   const g = Math.round(((n >> 8) & 255) * (1 - mixWhite) + 255 * mixWhite);
   const b = Math.round((n & 255) * (1 - mixWhite) + 255 * mixWhite);
   return `rgb(${r}, ${g}, ${b})`;
+}
+
+function hexToRgb01(hex: string): [number, number, number] {
+  const n = parseInt(hex.replace('#', ''), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
 function styleToId(style: LineStyleKind): number {
@@ -127,6 +141,7 @@ export interface RenderFrameParams {
   activeRoute: RoutePlan | null;
   trainBuffer: Float32Array;
   trainCount: number;
+  suburbanLabels: SuburbanTrainLabel[];
 }
 
 /**
@@ -185,6 +200,15 @@ export class WebGLMapRenderer {
   private routeBadgeCount = 0;
   private lastRouteBadgeKey = '';
 
+  // Dedicated dynamic atlas for live suburban train numbers (S101, S201, S501, S601...)
+  private readonly subBadgeCanvas: HTMLCanvasElement;
+  private readonly subBadgeCtx: CanvasRenderingContext2D;
+  private readonly subBadgeTex: WebGLTexture;
+  private readonly subBadgeVao: WebGLVertexArrayObject;
+  private readonly subBadgeVbo: WebGLBuffer;
+  private subBadgeCount = 0;
+  private lastSubBadgeKey = '';
+
   private darkMix = 0;
   private gridMix = 1;
   private intervalMix = 1;
@@ -240,7 +264,7 @@ export class WebGLMapRenderer {
     void this.loadBmgMesh('./data/map_base.bin.gz', 'base');
     void this.loadBmgMesh('./data/map_times.bin.gz', 'times');
 
-    // === Seamless 2-Pass Route Highlight Ribbon ===
+    // === Exact OCG 98 Track Polylines (0.035 tolerance, zero Catmull-Rom corner overshoot!) ===
     const segRows: number[] = [];
     const segEdgeIdxList: number[] = [];
     for (const edge of net.edges) {
@@ -251,7 +275,7 @@ export class WebGLMapRenderer {
         darkHex: '#60a5fa',
       };
       const pts = edge.waypoints;
-      const w = edge.style === 'suburban_double' ? 4.2 : 4.6;
+      const w = edge.style === 'suburban_double' ? 4.6 : 4.8;
       const stId = styleToId(edge.style);
       const isSub = edge.style === 'suburban_double' ? 1 : 0;
       for (let i = 0; i + 3 < pts.length; i += 2) {
@@ -430,6 +454,35 @@ export class WebGLMapRenderer {
     gl.vertexAttribPointer(3, 4, gl.FLOAT, false, s, 32);
     gl.vertexAttribDivisor(3, 1);
 
+    // === Suburban Train Number Micro-Badges (S101, S201, S501, S601...) ===
+    this.subBadgeCanvas = document.createElement('canvas');
+    this.subBadgeCanvas.width = 512;
+    this.subBadgeCanvas.height = 512;
+    this.subBadgeCtx = this.subBadgeCanvas.getContext('2d')!;
+    this.subBadgeTex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.subBadgeTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    this.subBadgeVbo = gl.createBuffer()!;
+    this.subBadgeVao = gl.createVertexArray()!;
+    gl.bindVertexArray(this.subBadgeVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, unitQuadVbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.subBadgeVbo);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, s, 0);
+    gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, s, 16);
+    gl.vertexAttribDivisor(2, 1);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, s, 32);
+    gl.vertexAttribDivisor(3, 1);
+
     gl.bindVertexArray(null);
   }
 
@@ -479,8 +532,10 @@ export class WebGLMapRenderer {
   }
 
   /**
-   * Draws 4x-supersampled authentic BJMINI.ai quatrefoil interval shields (4-pointed rounded diamond),
-   * 12-pointed scalloped transfer seals, crisp route station names, and origin/dest pins.
+   * Renders 5x-supersampled 100% authentic BJMINI.ai route overlays:
+   * - Exact plump stroke-free pastel 4-petal quatrefoil shields (extracted from OCG 101!)
+   * - Exact BJMINI.ai station circles, twin-arrow transfer rings, and 6-lobe railway stations (OCG 102!)
+   * - Crisp 12-scallop transfer seals & Origin/Dest pins (NO duplicate station names, NO messy stencil clipping!)
    */
   private updateRouteBadges(route: RoutePlan | null, darkMode: boolean): void {
     const key = route ? `${route.id}|${route.totalDurationSec}|${darkMode ? 1 : 0}` : '';
@@ -500,7 +555,7 @@ export class WebGLMapRenderer {
     let cyPack = 6;
     let rowH = 0;
     const rows: number[] = [];
-    const scalePx = 5.0; // 5x supersampled for razor-sharp Retina crispness!
+    const scalePx = 5.0;
 
     const alloc = (pw: number, ph: number) => {
       if (cxPack + pw + 6 >= S) {
@@ -522,6 +577,7 @@ export class WebGLMapRenderer {
       slotY: number,
       pw: number,
       ph: number,
+      fixedWorld = false,
     ) => {
       rows.push(
         worldX,
@@ -534,15 +590,114 @@ export class WebGLMapRenderer {
         (slotY + ph) / S,
         1,
         0.1,
-        1,
+        fixedWorld ? 0 : 1,
         1,
       );
     };
 
-    // 1. Authentic BJMINI.ai 4-pointed rounded quatrefoil diamond shield (matching Image 2!)
-    const drawQuatrefoilShield = (
-      mins: number,
+    const qfPath = new Path2D(AI_QUATREFOIL_PATH);
+    const arrowBody1 = new Path2D(AI_TRANSFER_ARROW_BODY_1);
+    const arrowWing1 = new Path2D(AI_TRANSFER_ARROW_WING_1);
+    const arrowBody2 = new Path2D(AI_TRANSFER_ARROW_BODY_2);
+    const arrowWing2 = new Path2D(AI_TRANSFER_ARROW_WING_2);
+    const sealPath = new Path2D(AI_SCALLOP_SEAL_PATH);
+    const railPath = new Path2D(AI_RAILWAY_STATION_PATH);
+
+    // 1. Exact BJMINI.ai stroke-free plump pastel quatrefoil shield
+    const drawAiQuatrefoil = (mins: number, lineHex: string, worldX: number, worldY: number) => {
+      const sz = 66;
+      const slot = alloc(sz, sz);
+      if (!slot) return;
+      ctx.save();
+      ctx.translate(slot.x + 2, slot.y + 3);
+      ctx.scale((sz - 4) / 11.56, (sz - 6) / 11.04);
+      ctx.fillStyle = darkMode ? '#152038' : tintWithWhite(lineHex, 0.80);
+      ctx.fill(qfPath);
+      ctx.restore();
+
+      ctx.save();
+      ctx.font = '700 31px "Barlow Semi Condensed", "DINish", system-ui, sans-serif';
+      ctx.fillStyle = darkMode ? tintWithWhite(lineHex, 0.56) : lineHex;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(mins), slot.x + sz * 0.5, slot.y + sz * 0.5 + 1);
+      ctx.restore();
+      pushQuad(worldX, worldY, slot.x, slot.y, sz, sz, true);
+    };
+
+    // 2. Exact BJMINI.ai station symbol (Regular ring / Twin-Arrow Transfer ring / 6-Lobe Railway ring)
+    const drawAiStationSymbol = (
+      st: NetworkData['stations'][number],
       lineHex: string,
+    ) => {
+      const isTransfer =
+        st.symbolType === 'metro_transfer' || st.symbolType === 'metro_long_transfer';
+      const isRail =
+        st.symbolType === 'metro_near_railway' || st.symbolType === 'suburban_station';
+      const sz = isTransfer ? 96 : isRail ? 76 : 62;
+      const slot = alloc(sz, sz);
+      if (!slot) return;
+      const cx = slot.x + sz * 0.5;
+      const cy = slot.y + sz * 0.5;
+      const paper = darkMode ? '#0d1321' : '#ffffff';
+
+      ctx.save();
+      if (isTransfer) {
+        ctx.translate(slot.x, slot.y);
+        ctx.scale(sz / 32, sz / 32);
+        ctx.beginPath();
+        ctx.arc(16, 16, 15, 0, Math.PI * 2);
+        ctx.fillStyle = paper;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(16, 16, 12.2, 0, Math.PI * 2);
+        ctx.fillStyle = paper;
+        ctx.fill();
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = darkMode ? '#eef3ff' : '#000000';
+        ctx.stroke();
+        // Exact BJMINI.ai OCG 102 curved twin arrows (white-filled blue-stroked bodies + solid blue wings!)
+        ctx.fillStyle = paper;
+        ctx.strokeStyle = AI_TRANSFER_ARROW_COLOR;
+        ctx.lineWidth = 0.55;
+        ctx.fill(arrowBody1);
+        ctx.stroke(arrowBody1);
+        ctx.fill(arrowBody2);
+        ctx.stroke(arrowBody2);
+        ctx.fillStyle = AI_TRANSFER_ARROW_COLOR;
+        ctx.fill(arrowWing1);
+        ctx.fill(arrowWing2);
+      } else if (isRail) {
+        ctx.translate(slot.x, slot.y);
+        ctx.scale(sz / 32, sz / 32);
+        ctx.fillStyle = paper;
+        ctx.fill(railPath);
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = lineHex;
+        ctx.stroke(railPath);
+      } else {
+        // Outer white halo + colored ring + white core matching OCG 102
+        ctx.beginPath();
+        ctx.arc(cx, cy, sz * 0.44, 0, Math.PI * 2);
+        ctx.fillStyle = paper;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx, cy, sz * 0.34, 0, Math.PI * 2);
+        ctx.fillStyle = paper;
+        ctx.fill();
+        ctx.lineWidth = sz * 0.14;
+        ctx.strokeStyle = lineHex;
+        ctx.stroke();
+      }
+      ctx.restore();
+      pushQuad(st.x, st.y, slot.x, slot.y, sz, sz, true);
+    };
+
+    // 3. Exact BJMINI.ai OCG 101 soft wavy 10-lobe scalloped transfer time seal (zero spiky stars!)
+    const drawScallopedTransferSeal = (
+      mins: number,
+      fromHex: string,
+      toHex: string,
       worldX: number,
       worldY: number,
     ) => {
@@ -551,85 +706,31 @@ export class WebGLMapRenderer {
       if (!slot) return;
       const cx = slot.x + sz * 0.5;
       const cy = slot.y + sz * 0.5;
-      const rOuter = sz * 0.42;
-      const rMid = sz * 0.25;
 
       ctx.save();
-      ctx.beginPath();
-      // Smooth 4-pointed rounded diamond matching Image 2 (2, 1, 3 shields)
-      ctx.moveTo(cx, cy - rOuter);
-      ctx.quadraticCurveTo(cx + rMid * 0.55, cy - rMid * 0.55, cx + rOuter, cy);
-      ctx.quadraticCurveTo(cx + rMid * 0.55, cy + rMid * 0.55, cx, cy + rOuter);
-      ctx.quadraticCurveTo(cx - rMid * 0.55, cy + rMid * 0.55, cx - rOuter, cy);
-      ctx.quadraticCurveTo(cx - rMid * 0.55, cy - rMid * 0.55, cx, cy - rOuter);
-      ctx.closePath();
-
-      ctx.fillStyle = darkMode ? '#182238' : tintWithWhite(lineHex, 0.80);
-      ctx.fill();
-      ctx.lineWidth = 4.2;
-      ctx.strokeStyle = darkMode ? lineHex : '#1e293b';
-      ctx.stroke();
-
-      ctx.font = '700 30px "Barlow Semi Condensed", "DINish", system-ui, sans-serif';
-      ctx.fillStyle = darkMode ? '#f1f5ff' : lineHex;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(mins), cx, cy + 1.5);
-      ctx.restore();
-
-      pushQuad(worldX, worldY, slot.x, slot.y, sz, sz);
-    };
-
-    // 2. Authentic BJMINI.ai 12-pointed scalloped transfer seal (matching Image 2's 10/15 badges!)
-    const drawScallopedTransferSeal = (
-      mins: number,
-      fromHex: string,
-      toHex: string,
-      worldX: number,
-      worldY: number,
-      isLong: boolean,
-    ) => {
-      const sz = isLong ? 84 : 74;
-      const slot = alloc(sz, sz);
-      if (!slot) return;
-      const cx = slot.x + sz * 0.5;
-      const cy = slot.y + sz * 0.5;
-      const lobes = 12;
-      const rMax = sz * 0.43;
-      const rMin = sz * 0.35;
-
-      ctx.save();
-      ctx.beginPath();
-      for (let i = 0; i <= lobes * 4; i++) {
-        const ang = (i / (lobes * 4)) * Math.PI * 2;
-        const r = rMin + (rMax - rMin) * (0.5 + 0.5 * Math.cos(ang * lobes));
-        const px = cx + r * Math.cos(ang);
-        const py = cy + r * Math.sin(ang);
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-
-      const grad = ctx.createLinearGradient(cx - rMax, cy - rMax, cx + rMax, cy + rMax);
+      ctx.translate(slot.x, slot.y);
+      ctx.scale(sz / 32, sz / 32);
+      const grad = ctx.createLinearGradient(3, 3, 29, 29);
       grad.addColorStop(0, fromHex);
       grad.addColorStop(1, toHex);
       ctx.fillStyle = grad;
-      ctx.fill();
-      ctx.lineWidth = 4.0;
-      ctx.strokeStyle = '#ffffff';
-      ctx.stroke();
+      ctx.fill(sealPath);
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = darkMode ? '#0d1321' : '#ffffff';
+      ctx.stroke(sealPath);
+      ctx.restore();
 
-      ctx.font = '700 28px "Barlow Semi Condensed", "DINish", sans-serif';
+      ctx.save();
+      ctx.font = '700 26px "Barlow Semi Condensed", "DINish", sans-serif';
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`${mins}′`, cx, cy + 1);
+      ctx.fillText(String(mins), cx, cy + 1);
       ctx.restore();
-
-      pushQuad(worldX, worldY, slot.x, slot.y, sz, sz);
+      pushQuad(worldX, worldY, slot.x, slot.y, sz, sz, true);
     };
 
-    // 3. Crisp M3 pin pill for Origin / Destination
+    // 4. Crisp M3 pin pill for Origin / Destination
     const drawEndpointPin = (label: string, bg: string, worldX: number, worldY: number) => {
       const pw = 68;
       const ph = 56;
@@ -649,37 +750,33 @@ export class WebGLMapRenderer {
       ctx.textBaseline = 'middle';
       ctx.fillText(label, slot.x + pw * 0.5, slot.y + ph * 0.5 + 1);
       ctx.restore();
-      pushQuad(worldX, worldY, slot.x, slot.y, pw, ph);
+      pushQuad(worldX, worldY, slot.x, slot.y, pw, ph, false);
     };
 
-    // 4. Keep active-route station names crisp & bright (so dimming base map doesn't wash out route labels!)
-    const drawRouteStationName = (name: string, worldX: number, worldY: number) => {
-      ctx.font = '700 32px "Noto Sans SC", system-ui, sans-serif';
-      const tw = Math.ceil(ctx.measureText(name).width);
-      const pw = tw + 24;
-      const ph = 46;
-      const slot = alloc(pw, ph);
-      if (!slot) return;
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 9;
-      ctx.strokeStyle = darkMode ? 'rgba(13, 19, 33, 0.94)' : 'rgba(255, 255, 255, 0.94)';
-      ctx.strokeText(name, slot.x + pw * 0.5, slot.y + ph * 0.5);
-      ctx.fillStyle = darkMode ? '#f1f5ff' : '#0f172a';
-      ctx.fillText(name, slot.x + pw * 0.5, slot.y + ph * 0.5);
-      ctx.restore();
-      pushQuad(worldX, worldY, slot.x, slot.y, pw, ph);
-    };
+    // Map each route station to the color of the route leg passing through it
+    const stColorMap = new Map<number, string>();
+    for (const seg of route.segments) {
+      const col = this.lineColorMap.get(seg.lineCode);
+      const hex = darkMode ? (col?.darkHex ?? '#60a5fa') : (col?.hex ?? '#1d4ed8');
+      if (!stColorMap.has(seg.fromStationId)) stColorMap.set(seg.fromStationId, hex);
+      stColorMap.set(seg.toStationId, hex);
+    }
 
+    // Draw authentic .ai station circles/transfer rings on active route
+    for (const sid of route.stationIds) {
+      const st = this.net.stations[sid];
+      if (!st) continue;
+      drawAiStationSymbol(st, stColorMap.get(sid) ?? '#1d4ed8');
+    }
+
+    // Draw authentic .ai quatrefoils & scalloped transfer seals on active route
     for (const seg of route.segments) {
       if (seg.kind === 'ride' && seg.edgeId !== undefined) {
         const g = this.edgeGeoms[seg.edgeId];
         if (!g) continue;
-        const mins = Math.max(1, Math.round(seg.durationSec / 60));
+        const mins = g.edge.displayMin || Math.max(1, Math.round(seg.durationSec / 60));
         const col = this.lineColorMap.get(seg.lineCode);
-        drawQuatrefoilShield(
+        drawAiQuatrefoil(
           mins,
           darkMode ? (col?.darkHex ?? '#60a5fa') : (col?.hex ?? '#1d4ed8'),
           g.midX,
@@ -688,27 +785,39 @@ export class WebGLMapRenderer {
       } else if (seg.kind === 'transfer') {
         const stA = this.net.stations[seg.fromStationId];
         const stB = this.net.stations[seg.toStationId];
-        const mx = (stA.x + stB.x) * 0.5;
-        const my = (stA.y + stB.y) * 0.5 - 15;
+        if (!stA || !stB) continue;
+        const mx = (stA.x + stB.x) * 0.5 + (stA.id === stB.id ? 12 : 0);
+        const my = (stA.y + stB.y) * 0.5 - (stA.id === stB.id ? 12 : 0);
         const mins = Math.max(1, Math.round(seg.durationSec / 60));
         const c1 = this.lineColorMap.get(seg.lineCode)?.hex ?? '#2563eb';
         const c2 = this.lineColorMap.get(seg.toLineCode ?? seg.lineCode)?.hex ?? '#d97706';
-        drawScallopedTransferSeal(mins, c1, c2, mx, my, Boolean(seg.isLongTransfer || seg.isVirtualTransfer));
+        drawScallopedTransferSeal(mins, c1, c2, mx, my);
       }
-    }
-
-    // Crisp bright labels for key route stations (origin, destination, transfers, and intermediate stops)
-    for (const sid of route.stationIds) {
-      const st = this.net.stations[sid];
-      if (!st) continue;
-      const offY = st.label.dy < -2 ? -15 : 15;
-      drawRouteStationName(st.name, st.x, st.y + offY);
     }
 
     const orig = this.net.stations[route.originId];
     const dest = this.net.stations[route.destinationId];
-    drawEndpointPin('起', '#16a34a', orig.x, orig.y - 18);
-    drawEndpointPin('终', '#dc2626', dest.x, dest.y - 18);
+    // Smart pin offset: push pin opposite to first/last segment direction so it NEVER covers adjacent quatrefoils!
+    const pinOffset = (st: typeof orig, neighborId: number | undefined): [number, number] => {
+      if (neighborId === undefined) return [0, -18];
+      const nb = this.net.stations[neighborId];
+      if (!nb) return [0, -18];
+      const dx = st.x - nb.x;
+      const dy = st.y - nb.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 1) return [0, -18];
+      // If route runs vertically up/down from this endpoint, offset horizontally to the left so pin never sits on the track!
+      if (Math.abs(dy) > Math.abs(dx) * 1.4) {
+        return [-17, 0];
+      }
+      return [0, -18];
+    };
+    const firstSeg = route.segments[0];
+    const lastSeg = route.segments[route.segments.length - 1];
+    const [ox, oy] = pinOffset(orig, firstSeg?.toStationId);
+    const [dxOff, dyOff] = pinOffset(dest, lastSeg?.fromStationId);
+    drawEndpointPin('起', '#16a34a', orig.x + ox, orig.y + oy);
+    drawEndpointPin('终', '#dc2626', dest.x + dxOff, dest.y + dyOff);
 
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.badgeTex);
@@ -717,6 +826,88 @@ export class WebGLMapRenderer {
 
     this.routeBadgeCount = rows.length / 12;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.badgeVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rows), gl.DYNAMIC_DRAW);
+  }
+
+  /** Renders crisp floating suburban train number micro-pills (S101, S201, S501, S601...) next to active suburban trains */
+  private updateSuburbanBadges(labels: SuburbanTrainLabel[], darkMode: boolean): void {
+    if (labels.length === 0) {
+      this.subBadgeCount = 0;
+      this.lastSubBadgeKey = '';
+      return;
+    }
+
+    const S = 512;
+    const scalePx = 5.0;
+    const key = `${darkMode ? 1 : 0}|${labels.map((l) => l.trainNo).join(',')}`;
+    const needRepaintTex = key !== this.lastSubBadgeKey;
+
+    const rows: number[] = [];
+    let cxPack = 4;
+    let cyPack = 4;
+    let rowH = 0;
+
+    if (needRepaintTex) {
+      this.lastSubBadgeKey = key;
+      this.subBadgeCtx.clearRect(0, 0, S, S);
+    }
+
+    const ctx = this.subBadgeCtx;
+    for (const item of labels) {
+      const pw = 88;
+      const ph = 36;
+      if (cxPack + pw + 4 >= S) {
+        cxPack = 4;
+        cyPack += rowH + 4;
+        rowH = 0;
+      }
+      if (cyPack + ph + 4 >= S) break;
+
+      if (needRepaintTex) {
+        const bg = darkMode ? item.darkColorHex : item.colorHex;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(cxPack + 2, cyPack + 2, pw - 4, ph - 4, 14);
+        ctx.fillStyle = bg;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = darkMode ? '#0d1424' : '#ffffff';
+        ctx.stroke();
+        ctx.font = '700 22px "Barlow Semi Condensed", "DINish", system-ui, sans-serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(item.trainNo, cxPack + pw * 0.5, cyPack + ph * 0.5 + 1);
+        ctx.restore();
+      }
+
+      rows.push(
+        item.x,
+        item.y - 11.5,
+        pw / scalePx,
+        ph / scalePx,
+        cxPack / S,
+        cyPack / S,
+        (cxPack + pw) / S,
+        (cyPack + ph) / S,
+        1,
+        0.1,
+        1,
+        1,
+      );
+      cxPack += pw + 4;
+      if (ph > rowH) rowH = ph;
+    }
+
+    const gl = this.gl;
+    if (needRepaintTex) {
+      gl.bindTexture(gl.TEXTURE_2D, this.subBadgeTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.subBadgeCanvas);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+
+    this.subBadgeCount = rows.length / 12;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.subBadgeVbo);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rows), gl.DYNAMIC_DRAW);
   }
 
@@ -738,6 +929,7 @@ export class WebGLMapRenderer {
     vh: number,
     cam: CameraSpring,
     opacity: number,
+    isTimesLayer: boolean,
   ): void {
     if (!layer.vao || layer.indexCount === 0 || opacity < 0.008) return;
     const gl = this.gl;
@@ -747,6 +939,7 @@ export class WebGLMapRenderer {
     gl.uniform2f(gl.getUniformLocation(this.meshProg, 'u_camPos'), cam.x, cam.y);
     gl.uniform1f(gl.getUniformLocation(this.meshProg, 'u_camZoom'), cam.zoom);
     gl.uniform1f(gl.getUniformLocation(this.meshProg, 'u_dark'), this.darkMix);
+    gl.uniform1f(gl.getUniformLocation(this.meshProg, 'u_isTimesLayer'), isTimesLayer ? 1.0 : 0.0);
     gl.uniform1f(gl.getUniformLocation(this.meshProg, 'u_opacity'), opacity);
     gl.bindVertexArray(layer.vao);
     gl.drawElements(gl.TRIANGLES, layer.indexCount, gl.UNSIGNED_INT, 0);
@@ -783,7 +976,6 @@ export class WebGLMapRenderer {
     }
 
     const stCount = this.net.stations.length;
-    const activeStations = params.activeRoute?.stationIds ?? null;
     const pulseAge = params.timeSec - this.pulseStartTime;
     const pulsePhase = pulseAge >= 0 ? (pulseAge * 0.72) % 1.0 : -1;
     let hasVisibleStationOverlay = false;
@@ -791,9 +983,8 @@ export class WebGLMapRenderer {
     for (let i = 0; i < stCount; i++) {
       const isSelected = params.selectedStationId === i;
       const isEnd = params.originStationId === i || params.destinationStationId === i;
-      const isOnRoute = activeStations ? activeStations.has(i) : false;
 
-      const targetScale = isSelected ? 1.38 : isEnd ? 1.32 : isOnRoute ? 1.12 : 1.0;
+      const targetScale = isSelected ? 1.38 : isEnd ? 1.24 : 1.0;
       const curS = this.stationSpringScale[i];
       const curV = this.stationSpringVel[i];
       const acc = (targetScale - curS) * 440 - curV * 26;
@@ -802,7 +993,8 @@ export class WebGLMapRenderer {
       this.stationSpringScale[i] = nextS;
       this.stationSpringVel[i] = nextV;
 
-      const showOverlay = isSelected || isEnd || isOnRoute;
+      // Only draw M3 spring pop / ripple on the selected station (never paint fake circles over authentic .ai route stations!)
+      const showOverlay = isSelected;
       if (showOverlay) hasVisibleStationOverlay = true;
 
       const b = i * 3;
@@ -816,11 +1008,16 @@ export class WebGLMapRenderer {
     }
 
     this.updateRouteBadges(params.activeRoute, params.darkMode);
+    if (this.trainsMix > 0.01) {
+      this.updateSuburbanBadges(params.suburbanLabels, params.darkMode);
+    } else {
+      this.subBadgeCount = 0;
+    }
 
     const vw = cam.viewportW;
     const vh = cam.viewportH;
 
-    // DC 1: World-Space Moving & Scaling 田字格 Grid
+    // DC 1: World-Space Moving & Scaling Exact OCG 95 田字格 Grid
     gl.useProgram(this.gridProg);
     gl.uniform2f(gl.getUniformLocation(this.gridProg, 'u_viewport'), vw, vh);
     gl.uniform2f(gl.getUniformLocation(this.gridProg, 'u_camPos'), cam.x, cam.y);
@@ -830,23 +1027,25 @@ export class WebGLMapRenderer {
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    // DC 2: Pre-Triangulated Vector Base Map (120fps, 1 Draw Call!)
-    const baseOpacity = 1.0 - this.routeDimMix * 0.78;
-    this.drawBmgMesh(this.baseMesh, vw, vh, cam, baseOpacity);
+    // DC 2: Pre-Triangulated Vector Base Map (softly dimmed to 0.30 when route active so ALL original .ai
+    // station names remain cleanly intact without stencil-cutting crossing tracks or English labels!)
+    const baseOpacity = 1.0 - this.routeDimMix * 0.70;
+    this.drawBmgMesh(this.baseMesh, vw, vh, cam, baseOpacity, false);
 
-    // DC 3: Independent Pre-Triangulated 快捷时间 Layer (mutually exclusive with Live Trains!)
+    // DC 3: Independent Pre-Triangulated 快捷时间 + 快车标注 Layer (OCG 101 + 105)
     if (this.intervalMix > 0.008) {
-      this.drawBmgMesh(this.timesMesh, vw, vh, cam, this.intervalMix * baseOpacity);
+      this.drawBmgMesh(this.timesMesh, vw, vh, cam, this.intervalMix * baseOpacity, true);
     }
 
-    // DC 4: Seamless 2-Pass Vector Route Highlight Ribbon
-    if (params.activeRoute) {
+    // DC 4: Clean 2-Pass Authentic BJMINI.ai Active Route Ribbon (exact OCG 98 track geometry & width!)
+    if (params.activeRoute && params.activeRoute.edgeIds.size > 0) {
       gl.useProgram(this.trackProg);
       gl.uniform2f(gl.getUniformLocation(this.trackProg, 'u_viewport'), vw, vh);
       gl.uniform2f(gl.getUniformLocation(this.trackProg, 'u_camPos'), cam.x, cam.y);
       gl.uniform1f(gl.getUniformLocation(this.trackProg, 'u_camZoom'), cam.zoom);
       gl.uniform1f(gl.getUniformLocation(this.trackProg, 'u_dark'), this.darkMix);
       gl.uniform1f(gl.getUniformLocation(this.trackProg, 'u_time'), params.timeSec);
+      gl.uniform1f(gl.getUniformLocation(this.trackProg, 'u_maskExpand'), 0.0);
       const uPass = gl.getUniformLocation(this.trackProg, 'u_pass');
       gl.bindVertexArray(this.trackVao);
 
@@ -897,19 +1096,29 @@ export class WebGLMapRenderer {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, tc);
     }
 
-    // DC 7: Authentic Quatrefoil Shields, Scalloped Transfer Seals & Route Station Labels
-    if (this.routeBadgeCount > 0) {
+    // DC 7: Minimal Endpoint Pins + Live Suburban Train Number Micro-Pills (S101, S201, S501...)
+    if (this.routeBadgeCount > 0 || this.subBadgeCount > 0) {
       gl.useProgram(this.atlasProg);
       gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.badgeTex);
       gl.uniform1i(gl.getUniformLocation(this.atlasProg, 'u_atlas'), 0);
       gl.uniform2f(gl.getUniformLocation(this.atlasProg, 'u_viewport'), vw, vh);
       gl.uniform2f(gl.getUniformLocation(this.atlasProg, 'u_camPos'), cam.x, cam.y);
       gl.uniform1f(gl.getUniformLocation(this.atlasProg, 'u_camZoom'), cam.zoom);
       gl.uniform1f(gl.getUniformLocation(this.atlasProg, 'u_fontScale'), params.fontScale);
-      gl.uniform1f(gl.getUniformLocation(this.atlasProg, 'u_layerAlpha'), 1.0);
-      gl.bindVertexArray(this.badgeVao);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.routeBadgeCount);
+
+      if (this.routeBadgeCount > 0) {
+        gl.bindTexture(gl.TEXTURE_2D, this.badgeTex);
+        gl.uniform1f(gl.getUniformLocation(this.atlasProg, 'u_layerAlpha'), 1.0);
+        gl.bindVertexArray(this.badgeVao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.routeBadgeCount);
+      }
+
+      if (this.subBadgeCount > 0 && this.trainsMix > 0.01) {
+        gl.bindTexture(gl.TEXTURE_2D, this.subBadgeTex);
+        gl.uniform1f(gl.getUniformLocation(this.atlasProg, 'u_layerAlpha'), this.trainsMix);
+        gl.bindVertexArray(this.subBadgeVao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.subBadgeCount);
+      }
     }
 
     gl.bindVertexArray(null);
@@ -924,6 +1133,7 @@ export class WebGLMapRenderer {
       if (m.ebo) gl.deleteBuffer(m.ebo);
     }
     gl.deleteTexture(this.badgeTex);
+    gl.deleteTexture(this.subBadgeTex);
     gl.deleteProgram(this.gridProg);
     gl.deleteProgram(this.meshProg);
     gl.deleteProgram(this.trackProg);
