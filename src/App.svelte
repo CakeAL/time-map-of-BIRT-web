@@ -556,10 +556,10 @@
           }
         };
 
-        // Trackpad vs Mouse Wheel gesture discriminator (Figma / Apple Maps feel):
-        // - Trackpad two-finger swipe (up/down/left/right/diagonal) -> smooth 1:1 map pan
-        // - Trackpad pinch-to-zoom (Safari gesturechange OR Chrome/Edge/Firefox ctrlKey wheel) -> zoom
-        // - Physical notched mouse scroll wheel (line-mode or exact 100/120 notch) -> cursor-anchored zoom
+        // Mouse Wheel & Trackpad gesture discriminator (Google Maps / Amap feel + trackpad pan):
+        // - Trackpad pinch-to-zoom (Safari gesturechange OR Chrome/Edge/Firefox ctrlKey/metaKey wheel) -> zoom
+        // - Trackpad horizontal/diagonal two-finger swipe (|deltaX| > 0.5) -> smooth 1:1 map pan (kept through inertia)
+        // - Mouse wheel & pure-vertical wheel (works across macOS/Windows/Linux & smooth-scroll mice) -> cursor-anchored zoom
         let wheelSessionMode: 'pan' | 'zoom' | null = null;
         let lastWheelMs = 0;
         let gestureActive = false;
@@ -569,26 +569,34 @@
           if (!camera || gestureActive) return;
 
           const pt = getCanvasPt(e);
+          const now = performance.now();
           if (e.ctrlKey || e.metaKey) {
             const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
             const clampedDy = Math.max(-240, Math.min(240, dy));
             camera.zoomAtScreen(pt.x, pt.y, Math.exp(-clampedDy * 0.0125));
             wheelSessionMode = 'zoom';
-            lastWheelMs = performance.now();
+            lastWheelMs = now;
             requestRender();
             return;
           }
 
-          const now = performance.now();
-          if (now - lastWheelMs > 200 || wheelSessionMode === null) {
-            const absY = Math.abs(e.deltaY);
-            const isDiscreteNotch =
-              e.deltaMode !== 0 ||
-              (e.deltaX === 0 && (absY === 100 || absY === 120));
-            wheelSessionMode = isDiscreteNotch ? 'zoom' : 'pan';
-          }
-          if (Math.abs(e.deltaX) > 0.5) {
+          const absX = Math.abs(e.deltaX);
+          const absY = Math.abs(e.deltaY);
+          const legacyDeltaY = (e as unknown as { wheelDeltaY?: number }).wheelDeltaY ?? 0;
+          const isDiscreteNotch =
+            e.deltaMode !== 0 ||
+            (absX <= 0.5 &&
+              (absY === 100 ||
+                absY === 120 ||
+                (legacyDeltaY !== 0 && Math.abs(legacyDeltaY) % 120 === 0)));
+
+          if (absX > 0.5) {
             wheelSessionMode = 'pan';
+          } else if (isDiscreteNotch) {
+            wheelSessionMode = 'zoom';
+          } else if (now - lastWheelMs > 220 || wheelSessionMode === null) {
+            // Default pure-vertical wheel to zoom so macOS / smooth-scroll mice never get stuck panning
+            wheelSessionMode = 'zoom';
           }
           lastWheelMs = now;
 
