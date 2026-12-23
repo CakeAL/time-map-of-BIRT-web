@@ -205,10 +205,11 @@ fn walk_group(
                     continue;
                 }
                 let abs_ts = p.abs_transform();
-                let bbox = p.abs_bounding_box();
-                // Skip elements completely below cropped map bottom (PDF banner area y > 2120)
-                if bbox.top() > WORLD_H + 12.0 || bbox.bottom() < -12.0 {
-                    continue;
+                if let Some(bbox) = p.abs_bounding_box() {
+                    // Skip elements completely below cropped map bottom (PDF banner area y > 2120)
+                    if bbox.top() > WORLD_H + 12.0 || bbox.bottom() < -12.0 {
+                        continue;
+                    }
                 }
 
                 // Fill
@@ -312,7 +313,8 @@ fn compile_svg_to_bin(in_svg: &Path, out_bin: &Path) {
     let svg_data = fs::read(in_svg).expect("Failed to read input SVG");
     let mut opt = Options::default();
     opt.dpi = 72.0; // Exact 1:1 PDF point coordinates (prevents 96/72 = 1.333x scaling & bottom-right crop!)
-    let tree = Tree::from_data(&svg_data, &opt).expect("Failed to parse SVG with usvg");
+    let tree = Tree::from_data(&svg_data, &opt, &usvg::Resolvers::default())
+        .expect("Failed to parse SVG with usvg");
     let sz = tree.size();
     assert!(
         (sz.width() - WORLD_W).abs() < 2.0,
