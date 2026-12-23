@@ -32,6 +32,8 @@ export class AppStateStore {
   showVirtualTransfers = $state(true);
   showGrid = $state(true);
   showDecorations = $state(true);
+  /** In route mode with live trains active, hide unrelated trains by default so boarded trains stay crystal clear */
+  onlyRouteTrains = $state(true);
 
   // === Theme & Typography ===
   darkMode = $state(detectInitialDark());

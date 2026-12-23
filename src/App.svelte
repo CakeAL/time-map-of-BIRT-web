@@ -132,6 +132,7 @@
     void appState.showIntervalTimes;
     void appState.showLiveTrains;
     void appState.showSuburbanRail;
+    void appState.onlyRouteTrains;
     void appState.isPlaying;
     void appState.clockSec;
     void appState.speed;
@@ -327,6 +328,7 @@
               appState.showSuburbanRail,
               appState.trackedTripIndex,
               appState.activeRoute?.tripIndices ?? null,
+              appState.onlyRouteTrains,
             );
             // Smooth 120fps critically-damped follow every frame (eliminates 150ms spring step wobble!)
             if (

@@ -387,6 +387,25 @@
       {/each}
     </div>
 
+    {#if appState.activeRoute && !appState.activeRoute.isWalkOnly}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={appState.onlyRouteTrains}
+        class={['route-train-filter', { on: appState.onlyRouteTrains }]}
+        onclick={() => (appState.onlyRouteTrains = !appState.onlyRouteTrains)}
+        title="开启后，实时车辆图层仅显示当前规划路线需要乘坐的列车"
+      >
+        <span class="rtf-left">
+          <Icon name="train" size={15} />
+          <span class="rtf-label">仅显示所乘车辆</span>
+        </span>
+        <span class="m3-switch-track" aria-hidden="true">
+          <span class="m3-switch-thumb"></span>
+        </span>
+      </button>
+    {/if}
+
     {#if appState.activeRoute && appState.activeRoute.fareParts.some((p) => p.separate)}
       <div class="fare-breakdown-bar tabular-nums">
         <span class="fb-title">分段计费明细</span>
@@ -892,6 +911,82 @@
   .plan-tab.active .fare-pill {
     background: rgba(255, 255, 255, 0.36);
     color: var(--md-on-primary-container);
+  }
+
+  .route-train-filter {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 10px 6px 12px;
+    border-radius: 14px;
+    border: 1px solid var(--md-outline-variant);
+    background: var(--md-surface-low);
+    color: var(--md-on-surface);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 180ms, border-color 180ms;
+  }
+
+  .route-train-filter.on {
+    background: color-mix(in srgb, var(--md-primary-container) 55%, var(--md-surface-low));
+    border-color: color-mix(in srgb, var(--md-primary) 42%, var(--md-outline-variant));
+  }
+
+  .rtf-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--md-on-surface);
+  }
+
+  .route-train-filter.on .rtf-left {
+    color: var(--md-primary);
+  }
+
+  .rtf-label {
+    font-weight: 700;
+  }
+
+  .m3-switch-track {
+    position: relative;
+    width: 38px;
+    height: 22px;
+    border-radius: 999px;
+    background: var(--md-surface-highest);
+    border: 1.5px solid var(--md-outline);
+    flex-shrink: 0;
+    transition: background 200ms var(--m3-easing-standard), border-color 200ms;
+  }
+
+  .route-train-filter.on .m3-switch-track {
+    background: var(--md-primary);
+    border-color: var(--md-primary);
+  }
+
+  .m3-switch-thumb {
+    position: absolute;
+    top: 50%;
+    left: 3px;
+    width: 12px;
+    height: 12px;
+    border-radius: 999px;
+    background: var(--md-outline);
+    transform: translateY(-50%);
+    transition:
+      transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      width 180ms,
+      height 180ms,
+      background 180ms;
+  }
+
+  .route-train-filter.on .m3-switch-thumb {
+    width: 16px;
+    height: 16px;
+    background: var(--md-on-primary);
+    transform: translate(15px, -50%);
   }
 
   .fare-breakdown-bar {

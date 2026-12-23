@@ -182,6 +182,7 @@ export class TrainSimulator {
     showSuburban: boolean,
     trackedTripIndex: number | null,
     routeTripIndices: Set<number> | null,
+    onlyShowRouteTrains = false,
   ): number {
     const patterns = tt.patterns;
     const starts = tt.tripStartSec;
@@ -219,6 +220,9 @@ export class TrainSimulator {
         if (startSec > tNow + dwellHalfSec) break;
         const endSec = ends[i];
         const pat = patterns[patIds[i]];
+        if (onlyShowRouteTrains && routeTripIndices && routeTripIndices.size > 0) {
+          if (!routeTripIndices.has(i) && trackedTripIndex !== i) continue;
+        }
         // Loop trains hand off directly to the next lap at endSec (avoid 10s double-train flicker at loop seam!)
         if (pat.isLoop) {
           if (tNow < startSec || tNow >= endSec) continue;

@@ -371,6 +371,15 @@ describe('Beijing Rail Time Map core invariants', () => {
     expect(plans2[0].segments.some((s) => s.kind === 'transfer')).toBe(true);
     expect(plans2[0].totalDistanceMeters).toBeGreaterThan(6000);
 
+    // Route-mode train isolation: onlyShowRouteTrains=true renders ONLY the boarded route train(s)!
+    const simIso = new TrainSimulator(net, byPairKey);
+    const boardTime = plans1[0].legs[0].departSec ?? 8 * 3600 + 35 * 60;
+    const allFleetCount = simIso.update(weekdayTt, boardTime, false, true, null, plans1[0].tripIndices, false);
+    const onlyRouteCount = simIso.update(weekdayTt, boardTime, false, true, null, plans1[0].tripIndices, true);
+    expect(allFleetCount).toBeGreaterThan(50);
+    expect(onlyRouteCount).toBeGreaterThanOrEqual(1);
+    expect(onlyRouteCount).toBeLessThanOrEqual(plans1[0].tripIndices.size);
+
     // Regression: 西直门 -> 东直门 at 19:55 must take 5-stop inner loop (16 min) and never bind
     // wrong-way outer-loop short-turn pat#24 (区间→积水潭, 候车39分, 20:35-21:08)
     const dongzhimen = net.stations.find((s) => s.name === '东直门')!;
