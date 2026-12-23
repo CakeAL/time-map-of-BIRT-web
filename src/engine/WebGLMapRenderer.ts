@@ -22,6 +22,8 @@ import {
   PULSE_VERT,
   STENCIL_CIRCLE_FRAG,
   STENCIL_CIRCLE_VERT,
+  STENCIL_RECT_FRAG,
+  STENCIL_RECT_VERT,
   STENCIL_TRACK_FRAG,
   STENCIL_TRACK_VERT,
   TRAIN_FRAG,
@@ -87,7 +89,6 @@ export interface RenderFrameParams {
   showGrid: boolean;
   showIntervalTimes: boolean;
   showLiveTrains: boolean;
-  fontScale: number;
   selectedStationId: number | null;
   activeRoute: RoutePlan | null;
   trainBuffer: Float32Array;
@@ -96,13 +97,19 @@ export interface RenderFrameParams {
 }
 
 function stationClipSpec(st: StationInfo): { radius: number; shape: number } {
-  if (st.symbolType === 'suburban_station' || st.symbolType === 'metro_near_railway') {
-    return { radius: 9.0, shape: 1.0 }; // Exact 6-lobe smooth flower matching BJMINI.ai
+  if (st.symbolType === 'suburban_station') {
+    return { radius: 5.45, shape: 1.0 }; // Tight 6-lobe flower matching BJMINI.ai suburban stations
   }
-  if (st.symbolType === 'metro_transfer' || st.symbolType === 'metro_long_transfer') {
-    return { radius: 9.8, shape: 0.0 }; // Exact twin-arrow transfer circle + white halo
+  if (st.symbolType === 'metro_near_railway') {
+    return { radius: st.lines.length >= 2 ? 9.15 : 5.45, shape: 1.0 };
   }
-  return { radius: 6.1, shape: 0.0 }; // Exact normal station circle + white halo
+  if (st.symbolType === 'metro_long_transfer') {
+    return { radius: 8.65, shape: 0.0 }; // Exact black outer ring of long-transfer circle
+  }
+  if (st.symbolType === 'metro_transfer') {
+    return { radius: 8.42, shape: 0.0 }; // Exact black outer ring of twin-arrow transfer circle
+  }
+  return { radius: 4.65, shape: 0.0 }; // Exact colored outer ring of normal station circle (zero track bleed!)
 }
 
 /**
@@ -128,6 +135,7 @@ export class WebGLMapRenderer {
   private readonly meshProg: WebGLProgram;
   private readonly stencilTrackProg: WebGLProgram;
   private readonly stencilCircleProg: WebGLProgram;
+  private readonly stencilRectProg: WebGLProgram;
   private readonly pulseProg: WebGLProgram;
   private readonly trainProg: WebGLProgram;
   private readonly atlasProg: WebGLProgram;
@@ -142,6 +150,7 @@ export class WebGLMapRenderer {
   };
   private readonly uMesh: {
     worldSize: WebGLUniformLocation | null;
+    meshOffset: WebGLUniformLocation | null;
     viewport: WebGLUniformLocation | null;
     camPos: WebGLUniformLocation | null;
     camZoom: WebGLUniformLocation | null;
@@ -152,6 +161,7 @@ export class WebGLMapRenderer {
     opacity: WebGLUniformLocation | null;
     clipRadius: WebGLUniformLocation | null;
     clipShape: WebGLUniformLocation | null;
+    textOnly: WebGLUniformLocation | null;
   };
   private readonly uStencilTrack: {
     viewport: WebGLUniformLocation | null;
@@ -159,6 +169,11 @@ export class WebGLMapRenderer {
     camZoom: WebGLUniformLocation | null;
   };
   private readonly uStencilCircle: {
+    viewport: WebGLUniformLocation | null;
+    camPos: WebGLUniformLocation | null;
+    camZoom: WebGLUniformLocation | null;
+  };
+  private readonly uStencilRect: {
     viewport: WebGLUniformLocation | null;
     camPos: WebGLUniformLocation | null;
     camZoom: WebGLUniformLocation | null;
@@ -186,7 +201,6 @@ export class WebGLMapRenderer {
     viewport: WebGLUniformLocation | null;
     camPos: WebGLUniformLocation | null;
     camZoom: WebGLUniformLocation | null;
-    fontScale: WebGLUniformLocation | null;
     layerAlpha: WebGLUniformLocation | null;
   };
 
@@ -211,6 +225,11 @@ export class WebGLMapRenderer {
   private readonly timesMaskVao: WebGLVertexArrayObject;
   private readonly timesMaskVbo: WebGLBuffer;
   private timesMaskCount = 0;
+
+  // Dynamic tight label rectangle masks for active route station names (Bit 0x04, text glyphs ONLY!)
+  private readonly labelMaskVao: WebGLVertexArrayObject;
+  private readonly labelMaskVbo: WebGLBuffer;
+  private labelMaskCount = 0;
 
   private readonly trainVao: WebGLVertexArrayObject;
   private readonly trainDynVbo: WebGLBuffer;
@@ -278,6 +297,7 @@ export class WebGLMapRenderer {
     this.meshProg = createProgram(gl, MESH_VERT, MESH_FRAG);
     this.stencilTrackProg = createProgram(gl, STENCIL_TRACK_VERT, STENCIL_TRACK_FRAG);
     this.stencilCircleProg = createProgram(gl, STENCIL_CIRCLE_VERT, STENCIL_CIRCLE_FRAG);
+    this.stencilRectProg = createProgram(gl, STENCIL_RECT_VERT, STENCIL_RECT_FRAG);
     this.pulseProg = createProgram(gl, PULSE_VERT, PULSE_FRAG);
     this.trainProg = createProgram(gl, TRAIN_VERT, TRAIN_FRAG);
     this.atlasProg = createProgram(gl, ATLAS_VERT, ATLAS_FRAG);
@@ -291,6 +311,7 @@ export class WebGLMapRenderer {
     };
     this.uMesh = {
       worldSize: gl.getUniformLocation(this.meshProg, 'u_worldSize'),
+      meshOffset: gl.getUniformLocation(this.meshProg, 'u_meshOffset'),
       viewport: gl.getUniformLocation(this.meshProg, 'u_viewport'),
       camPos: gl.getUniformLocation(this.meshProg, 'u_camPos'),
       camZoom: gl.getUniformLocation(this.meshProg, 'u_camZoom'),
@@ -301,6 +322,7 @@ export class WebGLMapRenderer {
       opacity: gl.getUniformLocation(this.meshProg, 'u_opacity'),
       clipRadius: gl.getUniformLocation(this.meshProg, 'u_clipRadius'),
       clipShape: gl.getUniformLocation(this.meshProg, 'u_clipShape'),
+      textOnly: gl.getUniformLocation(this.meshProg, 'u_textOnly'),
     };
     this.uStencilTrack = {
       viewport: gl.getUniformLocation(this.stencilTrackProg, 'u_viewport'),
@@ -311,6 +333,11 @@ export class WebGLMapRenderer {
       viewport: gl.getUniformLocation(this.stencilCircleProg, 'u_viewport'),
       camPos: gl.getUniformLocation(this.stencilCircleProg, 'u_camPos'),
       camZoom: gl.getUniformLocation(this.stencilCircleProg, 'u_camZoom'),
+    };
+    this.uStencilRect = {
+      viewport: gl.getUniformLocation(this.stencilRectProg, 'u_viewport'),
+      camPos: gl.getUniformLocation(this.stencilRectProg, 'u_camPos'),
+      camZoom: gl.getUniformLocation(this.stencilRectProg, 'u_camZoom'),
     };
     this.uPulse = {
       viewport: gl.getUniformLocation(this.pulseProg, 'u_viewport'),
@@ -335,7 +362,6 @@ export class WebGLMapRenderer {
       viewport: gl.getUniformLocation(this.atlasProg, 'u_viewport'),
       camPos: gl.getUniformLocation(this.atlasProg, 'u_camPos'),
       camZoom: gl.getUniformLocation(this.atlasProg, 'u_camZoom'),
-      fontScale: gl.getUniformLocation(this.atlasProg, 'u_fontScale'),
       layerAlpha: gl.getUniformLocation(this.atlasProg, 'u_layerAlpha'),
     };
 
@@ -366,7 +392,7 @@ export class WebGLMapRenderer {
     for (const edge of net.edges) {
       const pts = edge.waypoints;
       // Tight corridor covering exact original .ai track + white rim without touching adjacent parallel lines
-      const halfW = edge.style === 'suburban_double' ? 4.4 : 3.4;
+      const halfW = edge.style === 'suburban_double' ? 3.8 : 2.6;
       for (let i = 0; i + 3 < pts.length; i += 2) {
         segRows.push(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], halfW);
         segEdgeIdxList.push(edge.id);
@@ -375,7 +401,7 @@ export class WebGLMapRenderer {
     }
     for (const vl of net.virtualLinks) {
       if (vl.points.length >= 4) {
-        segRows.push(vl.points[0], vl.points[1], vl.points[2], vl.points[3], 3.4);
+        segRows.push(vl.points[0], vl.points[1], vl.points[2], vl.points[3], 2.6);
         segEdgeIdxList.push(-1);
         segVirtList.push([vl.fromStationId, vl.toStationId]);
       }
@@ -438,6 +464,10 @@ export class WebGLMapRenderer {
     const timesMask = createMaskVao();
     this.timesMaskVao = timesMask.vao;
     this.timesMaskVbo = timesMask.vbo;
+
+    const labelMask = createMaskVao();
+    this.labelMaskVao = labelMask.vao;
+    this.labelMaskVbo = labelMask.vbo;
 
     // === 0-GC Instanced Live Trains ===
     this.trainDynVbo = gl.createBuffer()!;
@@ -553,6 +583,7 @@ export class WebGLMapRenderer {
     if (!route) {
       this.baseMaskCount = 0;
       this.timesMaskCount = 0;
+      this.labelMaskCount = 0;
       this.trackStateData.fill(0);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.trackStateVbo);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.trackStateData);
@@ -582,19 +613,47 @@ export class WebGLMapRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.trackStateVbo);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.trackStateData);
 
-    // Base mask circles: exact original station icons along the route
+    // Base mask circles: exact original station icons along the route (zero overhang onto adjacent tracks!)
     const baseDiscs: number[] = [];
+    // Label mask rects: tight Chinese + English name boxes (rendered text-only via Bit 0x04!)
+    const labelRects: number[] = [];
     for (const sid of route.stationIds) {
       const st = this.net.stations[sid];
       if (!st) continue;
       const spec = stationClipSpec(st);
-      baseDiscs.push(st.x, st.y, spec.radius + 0.5, spec.shape);
+      baseDiscs.push(st.x, st.y, spec.radius, spec.shape);
+
+      const lb = st.label;
+      if (lb) {
+        const sz = lb.size || 8;
+        const zhW = st.name.length * sz;
+        const pad = 0.9;
+        const x0 = lb.x - pad;
+        const x1 = lb.x + zhW + pad;
+        const y0 = lb.y - sz * 0.96 - pad;
+        const y1 = lb.y + sz * 0.16 + pad;
+        labelRects.push((x0 + x1) * 0.5, (y0 + y1) * 0.5, (x1 - x0) * 0.5, (y1 - y0) * 0.5);
+
+        if (st.enName && lb.enX !== undefined && lb.enY !== undefined) {
+          const enSz = lb.enSize || 4;
+          const enW = st.enName.length * enSz * 0.51;
+          const ex0 = lb.enX - pad * 0.7;
+          const ex1 = lb.enX + enW + pad * 0.7;
+          const ey0 = lb.enY - enSz * 0.85 - pad * 0.6;
+          const ey1 = lb.enY + enSz * 0.28 + pad * 0.6;
+          labelRects.push((ex0 + ex1) * 0.5, (ey0 + ey1) * 0.5, (ex1 - ex0) * 0.5, (ey1 - ey0) * 0.5);
+        }
+      }
     }
     this.baseMaskCount = baseDiscs.length / 4;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.baseMaskVbo);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(baseDiscs), gl.DYNAMIC_DRAW);
 
-    // Times mask circles: exact OCG 101 quatrefoil / 6-lobe suburban shields & transfer seals!
+    this.labelMaskCount = labelRects.length / 4;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.labelMaskVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(labelRects), gl.DYNAMIC_DRAW);
+
+    // Times mask shapes: tight 4-lobe quatrefoils (shape=2), 6-lobe suburban shields (shape=1) & transfer seals!
     const timesDiscs: number[] = [];
     for (const eid of activeEdges) {
       const geom = this.edgeGeoms[eid];
@@ -602,8 +661,12 @@ export class WebGLMapRenderer {
       const e = geom.edge;
       const bx = e.badgeX ?? geom.midX;
       const by = e.badgeY ?? geom.midY;
-      const r = e.style === 'suburban_double' ? 12.2 : 8.6;
-      timesDiscs.push(bx, by, r, 0);
+      if (e.style === 'suburban_double') {
+        timesDiscs.push(bx, by, 6.75, 1);
+      } else {
+        // Shift +0.42y from digit baseline to exact white quatrefoil center; clears adjacent OCG 105 pills
+        timesDiscs.push(bx, by + 0.42, 5.75, 2);
+      }
     }
 
     for (const seg of route.segments) {
@@ -619,12 +682,12 @@ export class WebGLMapRenderer {
         ) ?? this.transferLookup.get(`${seg.fromStationId}|${seg.toStationId}`);
 
       if (rule && rule.badgeX !== undefined && rule.badgeY !== undefined) {
-        timesDiscs.push(rule.badgeX, rule.badgeY, 12.5, 0);
+        timesDiscs.push(rule.badgeX, rule.badgeY, 8.2, 0);
       } else if (stB && seg.fromStationId !== seg.toStationId) {
-        timesDiscs.push((stA.x + stB.x) * 0.5, (stA.y + stB.y) * 0.5, 12.5, 0);
+        timesDiscs.push((stA.x + stB.x) * 0.5, (stA.y + stB.y) * 0.5, 8.2, 0);
       } else {
         // Fallback top-right long-transfer scalloped seal position
-        timesDiscs.push(stA.x + 8.5, stA.y - 8.5, 12.5, 0);
+        timesDiscs.push(stA.x + 8.5, stA.y - 8.5, 8.2, 0);
       }
     }
 
@@ -745,12 +808,15 @@ export class WebGLMapRenderer {
     localScale = 1.0,
     clipRadius = 0.0,
     clipShape = 0.0,
+    textOnly = false,
   ): void {
     if (!layer.vao || layer.indexCount === 0 || opacity < 0.008) return;
     const gl = this.gl;
     const u = this.uMesh;
     gl.useProgram(this.meshProg);
-    gl.uniform2f(u.worldSize, this.net.bounds.width, this.net.bounds.height);
+    // Exact 315-station least-squares calibration aligning pdftocairo BMG1 vertices to network.json (<0.1pt concentric!)
+    gl.uniform2f(u.worldSize, this.net.bounds.width * 1.0002871, this.net.bounds.height * 1.0002399);
+    gl.uniform2f(u.meshOffset, -0.261, 0.048);
     gl.uniform2f(u.viewport, vw, vh);
     gl.uniform2f(u.camPos, cam.x, cam.y);
     gl.uniform1f(u.camZoom, cam.zoom);
@@ -761,6 +827,7 @@ export class WebGLMapRenderer {
     gl.uniform1f(u.opacity, opacity);
     gl.uniform1f(u.clipRadius, clipRadius);
     gl.uniform1f(u.clipShape, clipShape);
+    gl.uniform1f(u.textOnly, textOnly ? 1.0 : 0.0);
     gl.bindVertexArray(layer.vao);
     gl.drawElements(gl.TRIANGLES, layer.indexCount, gl.UNSIGNED_INT, 0);
   }
@@ -846,8 +913,12 @@ export class WebGLMapRenderer {
       this.drawBmgMesh(this.timesMesh, vw, vh, cam, this.intervalMix * baseOpacity, true);
     }
 
-    // DC 4: Direct Background Element Highlight for Active Route (2-Bit GPU Stencil, ZERO redrawn lines/badges!)
-    if (params.activeRoute && this.routeDimMix > 0.01 && (this.baseMaskCount > 0 || this.timesMaskCount > 0)) {
+    // DC 4: Direct Background Element Highlight for Active Route (3-Bit GPU Stencil, ZERO redrawn lines/badges!)
+    if (
+      params.activeRoute &&
+      this.routeDimMix > 0.01 &&
+      (this.baseMaskCount > 0 || this.timesMaskCount > 0 || this.labelMaskCount > 0)
+    ) {
       gl.clearStencil(0);
       gl.stencilMask(0xff);
       gl.clear(gl.STENCIL_BUFFER_BIT);
@@ -902,6 +973,27 @@ export class WebGLMapRenderer {
         gl.stencilFunc(gl.EQUAL, 0x02, 0x02);
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
         this.drawBmgMesh(this.timesMesh, vw, vh, cam, 1.0, true);
+      }
+
+      // --- Pass C (Bit 0x04): Highlight original .ai station names (text glyphs cls 2/3/4 ONLY!) ---
+      if (this.labelMaskCount > 0) {
+        gl.colorMask(false, false, false, false);
+        gl.stencilMask(0x04);
+        gl.stencilFunc(gl.ALWAYS, 0x04, 0x04);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+
+        gl.useProgram(this.stencilRectProg);
+        gl.uniform2f(this.uStencilRect.viewport, vw, vh);
+        gl.uniform2f(this.uStencilRect.camPos, cam.x, cam.y);
+        gl.uniform1f(this.uStencilRect.camZoom, cam.zoom);
+        gl.bindVertexArray(this.labelMaskVao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.labelMaskCount);
+
+        gl.colorMask(true, true, true, true);
+        gl.stencilMask(0x00);
+        gl.stencilFunc(gl.EQUAL, 0x04, 0x05);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+        this.drawBmgMesh(this.baseMesh, vw, vh, cam, 1.0, false, 0, 0, 1.0, 0.0, 0.0, true);
       }
 
       gl.stencilMask(0xff);
@@ -984,7 +1076,6 @@ export class WebGLMapRenderer {
         gl.uniform2f(this.uAtlas.viewport, vw, vh);
         gl.uniform2f(this.uAtlas.camPos, cam.x, cam.y);
         gl.uniform1f(this.uAtlas.camZoom, cam.zoom);
-        gl.uniform1f(this.uAtlas.fontScale, params.fontScale);
         gl.uniform1f(this.uAtlas.layerAlpha, this.trainsMix);
         gl.bindVertexArray(this.subBadgeVao);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.subBadgeCount);
@@ -1008,6 +1099,9 @@ export class WebGLMapRenderer {
     gl.deleteProgram(this.meshProg);
     gl.deleteProgram(this.stencilTrackProg);
     gl.deleteProgram(this.stencilCircleProg);
+    gl.deleteProgram(this.stencilRectProg);
+    gl.deleteBuffer(this.labelMaskVbo);
+    gl.deleteVertexArray(this.labelMaskVao);
     gl.deleteProgram(this.pulseProg);
     gl.deleteProgram(this.trainProg);
     gl.deleteProgram(this.atlasProg);

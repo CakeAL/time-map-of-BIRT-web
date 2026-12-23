@@ -74,6 +74,7 @@ layout(location = 0) in vec2 a_posNorm; // u16 normalized [0..1]
 layout(location = 1) in vec4 a_rgba;    // r, g, b normalized [0..1], flags
 
 uniform vec2 u_worldSize;
+uniform vec2 u_meshOffset;
 uniform vec2 u_viewport;
 uniform vec2 u_camPos;
 uniform float u_camZoom;
@@ -87,7 +88,7 @@ out vec2 v_localRel;
 flat out float v_cls;
 
 void main() {
-  vec2 world = a_posNorm * u_worldSize;
+  vec2 world = a_posNorm * u_worldSize + u_meshOffset;
   if (u_localScale > 1.001) {
     world = u_localCenter + (world - u_localCenter) * u_localScale;
   }
