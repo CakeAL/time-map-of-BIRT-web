@@ -7,8 +7,18 @@ import type {
   TimetableDataset,
 } from './types';
 
-const IDB_NAME = 'birt-time-map-cache-v1';
+const DATA_CACHE_VERSION = 'v2.4.2612.5';
+const IDB_NAME = `birt-time-map-cache-${DATA_CACHE_VERSION}`;
 const IDB_STORE = 'blobs';
+
+// Automatically purge legacy v1 IndexedDB cache so stale pre-S2/S6 timetable IDs never shadow new data
+if (typeof indexedDB !== 'undefined') {
+  try {
+    indexedDB.deleteDatabase('birt-time-map-cache-v1');
+  } catch {
+    // Ignore storage quota / private mode restrictions
+  }
+}
 
 function openCacheDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -60,7 +70,7 @@ async function writeCachedBuffer(key: string, buf: ArrayBuffer): Promise<void> {
 }
 
 export async function loadNetworkData(): Promise<NetworkData> {
-  const res = await fetch('./data/network.json');
+  const res = await fetch(`./data/network.json?v=${DATA_CACHE_VERSION}`);
   if (!res.ok) throw new Error(`Failed to load network.json: ${res.status}`);
   return (await res.json()) as NetworkData;
 }
@@ -225,12 +235,12 @@ export function decodeTimetableBinary(
 
 export async function loadTimetableDataset(
   calendar: CalendarType,
-  versionKey = 'v2.3.2612.3',
+  versionKey = DATA_CACHE_VERSION,
 ): Promise<TimetableDataset> {
   const cacheKey = `tt_${calendar}_${versionKey}`;
   let buf = await readCachedBuffer(cacheKey);
   if (!buf) {
-    const res = await fetch(`./data/timetable_${calendar}.bin`);
+    const res = await fetch(`./data/timetable_${calendar}.bin?v=${versionKey}`);
     if (!res.ok) throw new Error(`Failed to load timetable_${calendar}.bin: ${res.status}`);
     buf = await res.arrayBuffer();
     // Fire-and-forget cache write
