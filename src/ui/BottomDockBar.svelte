@@ -124,7 +124,7 @@
         title="查看图例示意、注意事项与版本信息"
       >
         <span class="brand-title">北京轨道交通<span class="brand-warm">时间图</span></span>
-        <span class="brand-sub tabular-nums"><span class="brand-warm">Time</span> Map of BIRT · v2.1.2612.1</span>
+        <span class="brand-sub tabular-nums"><span class="brand-warm">Time Map</span> of BIRT · v2.1.2612.1</span>
       </button>
 
       <!-- Mutually Exclusive M3 Segmented Control (区间用时 ⊕ 实时车辆) + Live Clock Deck -->

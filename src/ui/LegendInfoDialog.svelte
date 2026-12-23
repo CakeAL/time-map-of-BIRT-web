@@ -30,7 +30,7 @@
             <h2>北京轨道交通<span class="title-warm">时间图</span></h2>
             <div class="hero-sub-row">
               <p class="hero-sub">
-                <span class="title-warm">Time</span> Map of Beijing Internal Railway Transit
+                <span class="title-warm">Time Map</span> of Beijing Internal Railway Transit
               </p>
               <span class="hero-ver">v2.1.2612.1</span>
             </div>
