@@ -22,6 +22,7 @@
   import LayerDrawer from './ui/LayerDrawer.svelte';
   import LegendInfoDialog from './ui/LegendInfoDialog.svelte';
   import LineExplorerModal from './ui/LineExplorerModal.svelte';
+  import RouteEndpointPins from './ui/RouteEndpointPins.svelte';
   import SearchRoutePanel from './ui/SearchRoutePanel.svelte';
   import StationCard from './ui/StationCard.svelte';
   import StationTimetableModal from './ui/StationTimetableModal.svelte';
@@ -42,6 +43,8 @@
   let spatialGrid: StationSpatialGrid | null = null;
   let simulator: TrainSimulator | null = null;
   let planner: RoutePlanner | null = null;
+  let routePinsRef = $state<{ sync: (cam: CameraSpring) => void } | null>(null);
+  let wakeRenderLoop: (() => void) | null = null;
 
   const lineMap = $derived.by(() => {
     const m = new Map<string, LineInfo>();
@@ -54,6 +57,18 @@
   const selectedStation = $derived(
     network && appState.selectedStationId !== null
       ? (network.stations[appState.selectedStationId] ?? null)
+      : null,
+  );
+
+  const originStation = $derived(
+    network && appState.originStationId !== null
+      ? (network.stations[appState.originStationId] ?? null)
+      : null,
+  );
+
+  const destStation = $derived(
+    network && appState.destinationStationId !== null
+      ? (network.stations[appState.destinationStationId] ?? null)
       : null,
   );
 
@@ -105,8 +120,29 @@
         if (appState.originStationId !== null && appState.destinationStationId !== null) {
           recomputeRoutes();
         }
+        wakeRenderLoop?.();
       });
     }
+  });
+
+  // Wake demand-driven rAF loop whenever any reactive render parameter changes (0% GPU when idle!)
+  $effect(() => {
+    void appState.darkMode;
+    void appState.showGrid;
+    void appState.showIntervalTimes;
+    void appState.showLiveTrains;
+    void appState.showSuburbanRail;
+    void appState.isPlaying;
+    void appState.clockSec;
+    void appState.speed;
+    void appState.fontScaleMultiplier;
+    void appState.selectedStationId;
+    void appState.originStationId;
+    void appState.destinationStationId;
+    void appState.activeRoute;
+    void appState.trackedTripIndex;
+    void activeTimetable;
+    wakeRenderLoop?.();
   });
 
   function recomputeRoutes() {
@@ -142,6 +178,7 @@
       }
       if (Number.isFinite(minX)) {
         camera.fitBounds(minX, minY, maxX, maxY, getSafePadding());
+        wakeRenderLoop?.();
       }
     }
   }
@@ -152,6 +189,7 @@
     if (!s) return;
     appState.selectedStationId = id;
     camera.flyTo(s.x, s.y, targetZoom ?? Math.max(camera.zoom, 1.55), getSafePadding());
+    wakeRenderLoop?.();
   }
 
   function handleSetOrigin(id: number) {
@@ -171,9 +209,25 @@
     recomputeRoutes();
   }
 
+  function handleChangeRouteTime(sec: number) {
+    appState.setClockSec(sec);
+    recomputeRoutes();
+  }
+
+  function handleResetRouteNow() {
+    const now = new Date();
+    const day = now.getDay();
+    appState.calendar = day === 0 || day === 6 ? 'weekend' : 'weekday';
+    appState.setClockSec(now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds());
+    recomputeRoutes();
+  }
+
   function handleResetView() {
     appState.trackedTripIndex = null;
-    if (camera) camera.fitWorld(getSafePadding(true), false);
+    if (camera) {
+      camera.fitWorld(getSafePadding(true), false);
+      wakeRenderLoop?.();
+    }
   }
 
   function handleOpenTimetable(stationId?: number, lineCode?: string) {
@@ -196,6 +250,7 @@
       if (info) {
         trackedTrainInfo = info;
         camera.flyTo(info.x, info.y, Math.max(camera.zoom, 1.85), getSafePadding());
+        wakeRenderLoop?.();
       }
     }
   }
@@ -235,24 +290,148 @@
         if (!canvas) return;
         renderer = new WebGLMapRenderer(canvas, net, geoms);
 
+        // Demand-driven 60-120fps render loop (sleeps at 0% GPU when completely settled!)
+        let lastFrameMs = performance.now();
+        let hudThrottle = 0;
+        const trackedPosScratch = { x: 0, y: 0 };
+
+        function tick(nowMs: number) {
+          rafId = 0;
+          if (disposed) return;
+          const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+          lastFrameMs = nowMs;
+
+          const livePlaying = appState.showLiveTrains && appState.isPlaying && activeTimetable !== null;
+          if (livePlaying) {
+            appState.setClockSec(appState.clockSec + dt * appState.speed);
+          }
+
+          let tCount = 0;
+          let followedMoved = false;
+          if (appState.showLiveTrains && simulator && activeTimetable) {
+            // Seamlessly hand off tracked loop trains (Line 2 / Line 10) to their continuing next lap!
+            if (appState.trackedTripIndex !== null) {
+              const nextLap = simulator.findLoopContinuation(
+                activeTimetable,
+                appState.trackedTripIndex,
+                appState.clockSec,
+              );
+              if (nextLap >= 0) {
+                appState.trackedTripIndex = nextLap;
+              }
+            }
+            tCount = simulator.update(
+              activeTimetable,
+              appState.clockSec,
+              appState.darkMode,
+              appState.showSuburbanRail,
+              appState.trackedTripIndex,
+              appState.activeRoute?.tripIndices ?? null,
+            );
+            // Smooth 120fps critically-damped follow every frame (eliminates 150ms spring step wobble!)
+            if (
+              appState.trackedTripIndex !== null &&
+              camera &&
+              simulator.getActiveTrainPos(appState.trackedTripIndex, trackedPosScratch)
+            ) {
+              followedMoved = camera.follow(
+                trackedPosScratch.x,
+                trackedPosScratch.y,
+                getSafePadding(),
+                dt,
+              );
+            }
+            hudThrottle += dt;
+            if (hudThrottle >= 0.15 || !livePlaying) {
+              hudThrottle = 0;
+              activeTrainCount = tCount;
+              if (appState.trackedTripIndex !== null) {
+                trackedTrainInfo = simulator.getTripDetail(
+                  activeTimetable,
+                  appState.trackedTripIndex,
+                  appState.clockSec,
+                );
+              } else if (trackedTrainInfo !== null) {
+                trackedTrainInfo = null;
+              }
+            }
+          } else if (trackedTrainInfo !== null) {
+            trackedTrainInfo = null;
+          }
+
+          const cameraMoved = camera!.step(dt) || followedMoved;
+          const rendererAnimating = renderer!.render(camera!, {
+            dt,
+            timeSec: nowMs * 0.001,
+            darkMode: appState.darkMode,
+            showGrid: appState.showGrid,
+            showIntervalTimes: appState.showIntervalTimes,
+            showLiveTrains: appState.showLiveTrains,
+            fontScale: appState.fontScaleMultiplier,
+            selectedStationId: appState.selectedStationId,
+            activeRoute: appState.activeRoute,
+            trainBuffer: simulator!.buffer,
+            trainCount: tCount,
+            suburbanLabels: simulator!.activeSuburbanLabels,
+          });
+
+          // Zero-GC direct DOM sync for M3 Expressive Origin/Destination teardrop pins
+          routePinsRef?.sync(camera!);
+
+          // Demand-driven idle sleep: stop rAF completely once camera, transitions & pulses settle!
+          if (
+            cameraMoved ||
+            rendererAnimating ||
+            livePlaying ||
+            (appState.showLiveTrains && tCount > 0)
+          ) {
+            rafId = requestAnimationFrame(tick);
+          }
+        }
+
+        const requestRender = () => {
+          if (disposed || rafId !== 0) return;
+          lastFrameMs = performance.now();
+          rafId = requestAnimationFrame(tick);
+        };
+        wakeRenderLoop = requestRender;
+        renderer.onMeshLoaded = requestRender;
+
         const doResize = () => {
           if (!camera || !renderer) return;
           camera.resize(window.innerWidth, window.innerHeight);
           renderer.resize(window.innerWidth, window.innerHeight);
+          requestRender();
         };
+
         doResize();
         camera.fitWorld(getSafePadding(true), true);
 
         window.addEventListener('resize', doResize);
         cleanupListeners.push(() => window.removeEventListener('resize', doResize));
 
-        // Pointer + Multi-touch Pinch-Zoom handlers
+        const getCanvasPt = (e: { clientX: number; clientY: number }) => {
+          const rect = canvas.getBoundingClientRect();
+          return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        };
+
+        // Pointer + Multi-touch Pinch-Zoom handlers (touch-action: none + primary-pointer stale guard!)
         const onPointerDown = (e: PointerEvent) => {
-          canvas.setPointerCapture(e.pointerId);
-          pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          // Primary finger/mouse down resets any orphaned pointerIds left by interrupted touch gestures
+          if (e.isPrimary) {
+            pointers.clear();
+            pinchDist = 0;
+          }
+          try {
+            canvas.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore synthetic touch capture restrictions in mobile emulators
+          }
+          const pt = getCanvasPt(e);
+          pointers.set(e.pointerId, pt);
           if (pointers.size === 1) {
-            dragStartX = lastPanX = e.clientX;
-            dragStartY = lastPanY = e.clientY;
+            dragStartX = lastPanX = pt.x;
+            dragStartY = lastPanY = pt.y;
             lastPanT = performance.now();
             panVelX = panVelY = 0;
             movedDist = 0;
@@ -261,23 +440,25 @@
             const pts = [...pointers.values()];
             pinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
           }
+          requestRender();
         };
 
         const onPointerMove = (e: PointerEvent) => {
           if (!pointers.has(e.pointerId) || !camera) return;
-          pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          const pt = getCanvasPt(e);
+          pointers.set(e.pointerId, pt);
 
           if (pointers.size === 1) {
-            const dx = e.clientX - lastPanX;
-            const dy = e.clientY - lastPanY;
+            const dx = pt.x - lastPanX;
+            const dy = pt.y - lastPanY;
             const now = performance.now();
             const dtSec = Math.max(0.004, (now - lastPanT) / 1000);
             panVelX = panVelX * 0.45 + (dx / dtSec) * 0.55;
             panVelY = panVelY * 0.45 + (dy / dtSec) * 0.55;
             movedDist += Math.hypot(dx, dy);
             camera.panByScreen(dx, dy);
-            lastPanX = e.clientX;
-            lastPanY = e.clientY;
+            lastPanX = pt.x;
+            lastPanY = pt.y;
             lastPanT = now;
             if (movedDist > 8) appState.trackedTripIndex = null;
           } else if (pointers.size === 2) {
@@ -291,18 +472,26 @@
             pinchDist = newDist;
             movedDist = 99;
           }
+          requestRender();
+        };
+
+        const onPointerCancel = (e: PointerEvent) => {
+          pointers.delete(e.pointerId);
+          if (pointers.size < 2) pinchDist = 0;
         };
 
         const onPointerUp = (e: PointerEvent) => {
-          const wasSingle = pointers.size === 1;
+          const wasSingle = pointers.size === 1 && pointers.has(e.pointerId);
           pointers.delete(e.pointerId);
+          if (pointers.size < 2) pinchDist = 0;
           if (!camera) return;
 
-          if (wasSingle && movedDist < 7) {
-            // Tap / Click hit-test: check live train first (if visible), then nearest station
+          const tapSlop = e.pointerType === 'touch' ? 14 : 7;
+          if (wasSingle && movedDist < tapSlop) {
             const wx = camera.screenToWorldX(dragStartX);
             const wy = camera.screenToWorldY(dragStartY);
-            const pickRad = Math.max(12, 22 / camera.zoom);
+            const hitBase = e.pointerType === 'touch' ? 30 : 22;
+            const pickRad = Math.max(14, hitBase / camera.zoom);
 
             if (appState.showLiveTrains && simulator && activeTimetable) {
               const hitTrip = simulator.pickTrain(wx, wy, pickRad * 0.85);
@@ -313,6 +502,7 @@
                   trackedTrainInfo = info;
                   camera.flyTo(info.x, info.y, Math.max(camera.zoom, 1.75), getSafePadding());
                 }
+                requestRender();
                 return;
               }
             }
@@ -325,29 +515,70 @@
               }
             }
             appState.selectedStationId = null;
-          } else if (wasSingle && movedDist >= 7) {
+            requestRender();
+          } else if (wasSingle && movedDist >= tapSlop) {
             camera.setPanMomentum(
               Math.max(-2400, Math.min(2400, panVelX)),
               Math.max(-2400, Math.min(2400, panVelY)),
             );
+            requestRender();
           }
         };
 
+        // Trackpad vs Mouse Wheel gesture discriminator (Figma / Apple Maps feel):
+        // - Trackpad two-finger swipe (up/down/left/right/diagonal) -> smooth 1:1 map pan
+        // - Trackpad pinch-to-zoom (Safari gesturechange OR Chrome/Edge/Firefox ctrlKey wheel) -> zoom
+        // - Physical notched mouse scroll wheel (line-mode or exact 100/120 notch) -> cursor-anchored zoom
+        let wheelSessionMode: 'pan' | 'zoom' | null = null;
+        let lastWheelMs = 0;
+        let gestureActive = false;
+
         const onWheel = (e: WheelEvent) => {
           e.preventDefault();
-          if (!camera) return;
-          // Normalize line-mode wheel ticks; boost sensitivity ~7x when e.ctrlKey is set (macOS trackpad pinch-to-zoom!)
-          const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-          const sens = e.ctrlKey ? 0.0125 : 0.0028;
-          const clampedDy = Math.max(-240, Math.min(240, dy));
-          const factor = Math.exp(-clampedDy * sens);
-          camera.zoomAtScreen(e.clientX, e.clientY, factor);
+          if (!camera || gestureActive) return;
+
+          const pt = getCanvasPt(e);
+          if (e.ctrlKey || e.metaKey) {
+            const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+            const clampedDy = Math.max(-240, Math.min(240, dy));
+            camera.zoomAtScreen(pt.x, pt.y, Math.exp(-clampedDy * 0.0125));
+            wheelSessionMode = 'zoom';
+            lastWheelMs = performance.now();
+            requestRender();
+            return;
+          }
+
+          const now = performance.now();
+          if (now - lastWheelMs > 200 || wheelSessionMode === null) {
+            const absY = Math.abs(e.deltaY);
+            const isDiscreteNotch =
+              e.deltaMode !== 0 ||
+              (e.deltaX === 0 && (absY === 100 || absY === 120));
+            wheelSessionMode = isDiscreteNotch ? 'zoom' : 'pan';
+          }
+          if (Math.abs(e.deltaX) > 0.5) {
+            wheelSessionMode = 'pan';
+          }
+          lastWheelMs = now;
+
+          if (wheelSessionMode === 'pan') {
+            const dx = e.deltaMode === 1 ? e.deltaX * 16 : e.deltaX;
+            const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+            camera.setPanMomentum(0, 0);
+            camera.panByScreen(-dx, -dy);
+          } else {
+            const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+            const clampedDy = Math.max(-240, Math.min(240, dy));
+            camera.zoomAtScreen(pt.x, pt.y, Math.exp(-clampedDy * 0.0028));
+          }
+          requestRender();
         };
 
-        // Native Safari macOS trackpad pinch-to-zoom gesture support (1:1 Apple Preview feel!)
+        // Native Safari macOS trackpad pinch-to-zoom gesture support
         let lastGestureScale = 1;
         const onGestureStart = (e: Event) => {
           e.preventDefault();
+          gestureActive = true;
           lastGestureScale = (e as unknown as { scale?: number }).scale ?? 1;
         };
         const onGestureChange = (e: Event) => {
@@ -356,21 +587,24 @@
           const ge = e as unknown as { scale?: number; clientX?: number; clientY?: number };
           const sc = ge.scale ?? 1;
           if (lastGestureScale > 0.01 && sc > 0.01) {
-            const cx = ge.clientX ?? window.innerWidth * 0.5;
-            const cy = ge.clientY ?? window.innerHeight * 0.5;
+            const rect = canvas.getBoundingClientRect();
+            const cx = (ge.clientX ?? window.innerWidth * 0.5) - rect.left;
+            const cy = (ge.clientY ?? window.innerHeight * 0.5) - rect.top;
             camera.zoomAtScreen(cx, cy, sc / lastGestureScale);
+            requestRender();
           }
           lastGestureScale = sc;
         };
         const onGestureEnd = (e: Event) => {
           e.preventDefault();
+          gestureActive = false;
           lastGestureScale = 1;
         };
 
         canvas.addEventListener('pointerdown', onPointerDown);
         canvas.addEventListener('pointermove', onPointerMove);
         canvas.addEventListener('pointerup', onPointerUp);
-        canvas.addEventListener('pointercancel', onPointerUp);
+        canvas.addEventListener('pointercancel', onPointerCancel);
         canvas.addEventListener('wheel', onWheel, { passive: false });
         canvas.addEventListener('gesturestart', onGestureStart, { passive: false });
         canvas.addEventListener('gesturechange', onGestureChange, { passive: false });
@@ -379,7 +613,7 @@
           canvas.removeEventListener('pointerdown', onPointerDown);
           canvas.removeEventListener('pointermove', onPointerMove);
           canvas.removeEventListener('pointerup', onPointerUp);
-          canvas.removeEventListener('pointercancel', onPointerUp);
+          canvas.removeEventListener('pointercancel', onPointerCancel);
           canvas.removeEventListener('wheel', onWheel);
           canvas.removeEventListener('gesturestart', onGestureStart);
           canvas.removeEventListener('gesturechange', onGestureChange);
@@ -391,74 +625,7 @@
           if (!disposed) void ensureTimetable(appState.calendar);
         }, 120);
 
-        // Zero-GC 60-120fps render loop
-        let lastFrameMs = performance.now();
-        let hudThrottle = 0;
-
-        const tick = (nowMs: number) => {
-          if (disposed) return;
-          const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
-          lastFrameMs = nowMs;
-
-          // Advance virtual clock smoothly when Live Trains playing
-          if (appState.showLiveTrains && appState.isPlaying && activeTimetable) {
-            appState.setClockSec(appState.clockSec + dt * appState.speed);
-          }
-
-          let tCount = 0;
-          if (appState.showLiveTrains && simulator && activeTimetable) {
-            tCount = simulator.update(
-              activeTimetable,
-              appState.clockSec,
-              appState.darkMode,
-              appState.showSuburbanRail,
-              appState.trackedTripIndex,
-              appState.activeRoute?.tripIndices ?? null,
-            );
-            hudThrottle += dt;
-            if (hudThrottle >= 0.15) {
-              hudThrottle = 0;
-              activeTrainCount = tCount;
-              if (appState.trackedTripIndex !== null) {
-                const detail = simulator.getTripDetail(
-                  activeTimetable,
-                  appState.trackedTripIndex,
-                  appState.clockSec,
-                );
-                trackedTrainInfo = detail;
-                if (detail && camera) {
-                  camera.flyTo(detail.x, detail.y, camera.zoom, getSafePadding());
-                }
-              } else if (trackedTrainInfo !== null) {
-                trackedTrainInfo = null;
-              }
-            }
-          } else if (trackedTrainInfo !== null) {
-            trackedTrainInfo = null;
-          }
-
-          camera!.step(dt);
-          renderer!.render(camera!, {
-            dt,
-            timeSec: nowMs * 0.001,
-            darkMode: appState.darkMode,
-            showGrid: appState.showGrid,
-            showIntervalTimes: appState.showIntervalTimes,
-            showLiveTrains: appState.showLiveTrains,
-            fontScale: appState.fontScaleMultiplier,
-            selectedStationId: appState.selectedStationId,
-            originStationId: appState.originStationId,
-            destinationStationId: appState.destinationStationId,
-            activeRoute: appState.activeRoute,
-            trainBuffer: simulator!.buffer,
-            trainCount: tCount,
-            suburbanLabels: simulator!.activeSuburbanLabels,
-          });
-
-          rafId = requestAnimationFrame(tick);
-        };
-
-        rafId = requestAnimationFrame(tick);
+        requestRender();
       } catch (err) {
         loadError = err instanceof Error ? err.message : String(err);
       }
@@ -476,6 +643,16 @@
 <main class="app-root">
   <!-- 100% Pure WebGL2 120fps Canvas (0 SVG DOM nodes, World-Space Moving Grid + BMG1 Meshes + Live Trains) -->
   <canvas bind:this={canvasEl} class="map-canvas"></canvas>
+
+  <!-- Crisp M3 Expressive Origin (起点) / Destination (终点) Capsule Tags (0-GC imperative sync) -->
+  <RouteEndpointPins
+    bind:this={routePinsRef}
+    {originStation}
+    {destStation}
+    onMountSync={() => {
+      if (camera) routePinsRef?.sync(camera);
+    }}
+  />
 
   <!-- Authentic Original Compass Rose (OCG 108 指北针 extracted directly from BJMINI.ai) -->
   {#if appState.showDecorations}
@@ -548,6 +725,8 @@
       onSelectRoute={(idx) => (appState.activeRouteIndex = idx)}
       onTrackTrip={handleTrackTrip}
       onFocusStation={(id) => focusStation(id)}
+      onChangeRouteTime={handleChangeRouteTime}
+      onResetNow={handleResetRouteNow}
     />
 
     <StationCard
@@ -602,6 +781,10 @@
     width: 100%;
     height: 100%;
     cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
 
   .map-canvas:active {
