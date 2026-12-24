@@ -16,9 +16,10 @@ use usvg::{Node, Options, Paint, Tree};
 
 const WORLD_W: f32 = 2267.87;
 const WORLD_H: f32 = 2120.0;
-// u16 quantization step is ~0.0346 world units (2267.87 / 65535);
-// 0.06 world units is < 0.2 px even at 4x zoom, eliminating invisible sub-quantum micro-segments.
-const DEFAULT_TOLERANCE: f32 = 0.06;
+// For small R ≈ 3.8..4.6 station circles, 0.06 world units yields only ~16 sides (visibly polygonal).
+// 0.01 world units yields ~44..48 sides per station circle (sagitta <= 0.01, < 0.13 device px at 6.5x 2x Retina)
+// while keeping adjacent vertices ~15 u16 quanta apart along the arc.
+const DEFAULT_TOLERANCE: f32 = 0.01;
 
 #[repr(C)]
 #[derive(Clone, Copy)]

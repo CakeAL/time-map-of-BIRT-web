@@ -152,7 +152,7 @@ function main() {
       { stdio: 'inherit' },
     );
   }
-  const tolArg = process.env.BMG_TOLERANCE ? [process.env.BMG_TOLERANCE] : [];
+  const tolArg = [process.env.BMG_TOLERANCE ?? '0.01'];
 
   const jobs: Array<{ name: string; on: number[]; out: string }> = [
     { name: 'base', on: BASE_ON, out: 'public/data/map_base.bin.gz' },
