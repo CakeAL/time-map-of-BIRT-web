@@ -1019,6 +1019,7 @@ function main() {
     oneWay?: boolean;
     badgeX?: number;
     badgeY?: number;
+    extraBadges?: Array<[number, number]>;
   }
   const edges: OutputEdge[] = [];
   let slicedCount = 0;
@@ -1237,17 +1238,13 @@ function main() {
     };
 
     const bestMatchByEdge = new Map<number, { d: number; val: number; x: number; y: number }>();
+    const trackCenteredByEdge = new Map<number, Array<{ d: number; val: number; x: number; y: number }>>();
     for (const w of aiOcg101Words) {
       if (!/^\d{1,2}$/.test(w.text)) continue;
       const val = Number(w.text);
       if (val <= 0) continue;
       // Skip long-transfer badges tucked at top-right of transfer hubs
       if (xferPts.some((s) => w.x - s.x >= 3 && w.x - s.x <= 16 && w.y - s.y >= -16 && w.y - s.y <= -3)) continue;
-      // Skip shortcut pills (numeric word horizontally adjacent to Chinese station name)
-      const isShortcutPill = aiOcg101Words.some(
-        (o) => Math.abs(o.y - w.y) < 4.5 && Math.abs(o.x - w.x) > 4 && Math.abs(o.x - w.x) < 36 && !/^\d{1,2}$/.test(o.text),
-      );
-      if (isShortcutPill) continue;
 
       let bestEdge: OutputEdge | null = null;
       let bestDist = Infinity;
@@ -1260,8 +1257,24 @@ function main() {
       }
       if (!bestEdge) continue;
       const isSubOrAir = bestEdge.lineCode.startsWith('SR_') || bestEdge.lineCode === 'M34' || bestEdge.lineCode === 'M35';
+      // Skip shortcut pills (numeric word horizontally adjacent to Chinese station name),
+      // EXCEPT badges sitting directly on a metro track centerline (bestDist <= 2.5pt, e.g. M14 大望路-红庙 beside "朝阳公园 5" pill!)
+      const isShortcutPill = aiOcg101Words.some(
+        (o) => Math.abs(o.y - w.y) < 4.5 && Math.abs(o.x - w.x) > 4 && Math.abs(o.x - w.x) < 36 && !/^\d{1,2}$/.test(o.text),
+      );
+      if (isShortcutPill && (isSubOrAir || bestDist > 2.5)) continue;
       // Skip SR_S2 南口-八达岭 where .ai 55' was for closed 黄土店-八达岭 (12306 南口-八达岭 is 40')
       if (bestEdge.lineCode === 'SR_S2' && val === 55) continue;
+
+      // Collect all distinct track-centered metro badges (catches edges spanning unopened stations like M14 红庙: 2 + 2 = 4')
+      if (!isSubOrAir && bestDist <= 2.5 && val <= 25) {
+        const list = trackCenteredByEdge.get(bestEdge.id) ?? [];
+        if (list.every((b) => Math.hypot(b.x - w.x, b.y - w.y) >= 12)) {
+          list.push({ d: bestDist, val, x: w.x, y: w.y });
+          trackCenteredByEdge.set(bestEdge.id, list);
+        }
+      }
+
       const maxD = isSubOrAir ? 22.0 : 5.0;
       const minD = bestEdge.lineCode.startsWith('SR_') ? 6.0 : 0.0;
       const tol = isSubOrAir ? Math.max(4, Math.round(bestEdge.displayMin * 0.4)) : 1;
@@ -1276,6 +1289,20 @@ function main() {
     let alignedEdges = 0;
     let anchoredBadges = 0;
     for (const e of edges) {
+      const multi = trackCenteredByEdge.get(e.id);
+      if (multi && multi.length >= 2) {
+        const sumMin = multi.reduce((acc, b) => acc + b.val, 0);
+        e.badgeX = +multi[0].x.toFixed(1);
+        e.badgeY = +multi[0].y.toFixed(1);
+        e.extraBadges = multi.slice(1).map((b) => [+b.x.toFixed(1), +b.y.toFixed(1)]);
+        anchoredBadges++;
+        if (sumMin !== e.displayMin) {
+          e.displayMin = sumMin;
+          e.nominalDurationSec = sumMin * 60;
+          alignedEdges++;
+        }
+        continue;
+      }
       const hit = bestMatchByEdge.get(e.id);
       if (hit) {
         e.badgeX = +hit.x.toFixed(1);

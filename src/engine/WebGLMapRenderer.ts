@@ -733,6 +733,11 @@ export class WebGLMapRenderer {
       } else {
         // Shift +0.42y from digit baseline to exact white quatrefoil center; clears adjacent OCG 105 pills
         timesDiscs.push(bx, by + 0.42, 5.75, 2);
+        if (e.extraBadges) {
+          for (const [ex, ey] of e.extraBadges) {
+            timesDiscs.push(ex, ey + 0.42, 5.75, 2);
+          }
+        }
       }
     }
 

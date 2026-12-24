@@ -60,6 +60,8 @@ export interface TrackEdge {
   /** Exact OCG 101 interval time shield center in BJMINI.ai world coordinates */
   badgeX?: number;
   badgeY?: number;
+  /** Additional OCG 101 shields when an edge passes through an unopened station (e.g. M14 红庙) */
+  extraBadges?: Array<[number, number]>;
 }
 
 export interface TransferRule {

@@ -571,5 +571,17 @@ describe('Beijing Rail Time Map core invariants', () => {
     expect(s2Exp[0].totalDurationSec).toBe(56 * 60);
     expect(s2Exp[0].legs[0].isExpress).toBe(true);
     expect(s2Exp[0].legs[0].trainNo).toBe('S202');
+
+    // Regression: M14 大望路 <-> 金台路 spans unopened 红庙 with two 2-min OCG 101 badges (2 + 2 = 4 min)
+    const dawanglu = net.stations.find((s) => s.name === '大望路')!;
+    const jintailu = net.stations.find((s) => s.name === '金台路')!;
+    const dwlJtlEdge = net.edges.find(
+      (e) =>
+        e.lineCode === 'M14' &&
+        ((e.fromStationId === dawanglu.id && e.toStationId === jintailu.id) ||
+          (e.fromStationId === jintailu.id && e.toStationId === dawanglu.id)),
+    )!;
+    expect(dwlJtlEdge.displayMin).toBe(4);
+    expect(dwlJtlEdge.extraBadges?.length).toBe(1);
   });
 });
