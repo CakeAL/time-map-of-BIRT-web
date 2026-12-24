@@ -571,9 +571,10 @@
           const pt = getCanvasPt(e);
           const now = performance.now();
           if (e.ctrlKey || e.metaKey) {
-            const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-            const clampedDy = Math.max(-240, Math.min(240, dy));
-            camera.zoomAtScreen(pt.x, pt.y, Math.exp(-clampedDy * 0.0125));
+            const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
+            const capped = Math.sign(dy) * Math.min(100, Math.abs(dy));
+            const factor = Math.max(0.78, Math.min(1.28, Math.exp(-capped * 0.008)));
+            camera.zoomAtScreen(pt.x, pt.y, factor);
             wheelSessionMode = 'zoom';
             lastWheelMs = now;
             requestRender();
@@ -606,9 +607,11 @@
             camera.setPanMomentum(0, 0);
             camera.panByScreen(-dx, -dy);
           } else {
-            const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-            const clampedDy = Math.max(-240, Math.min(240, dy));
-            camera.zoomAtScreen(pt.x, pt.y, Math.exp(-clampedDy * 0.0028));
+            // Smooth & capped step so Windows high-DPI / G502 free-spin wheels never jump massively in one tick
+            const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
+            const capped = Math.sign(dy) * Math.min(100, Math.abs(dy));
+            const factor = Math.max(0.86, Math.min(1.16, Math.exp(-capped * 0.0014)));
+            camera.zoomAtScreen(pt.x, pt.y, factor);
           }
           requestRender();
         };
