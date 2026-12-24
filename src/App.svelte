@@ -189,9 +189,7 @@
     if (plans.length > 0) {
       if (clearSelectedOnRoute || !hadRoute) {
         appState.selectedStationId = null;
-        if (!appState.showLiveTrains) {
-          appState.setLiveTrains(true);
-        }
+        appState.activateRouteMode();
       }
       if (!appState.showRoutePanel) {
         appState.showRoutePanel = true;

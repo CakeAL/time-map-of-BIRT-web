@@ -5,6 +5,11 @@ import type {
   SpeedOption,
 } from './types';
 
+interface RouteLayerSnapshot {
+  showIntervalTimes: boolean;
+  showLiveTrains: boolean;
+}
+
 function detectInitialCalendar(): CalendarType {
   const day = new Date().getDay();
   return day === 0 || day === 6 ? 'weekend' : 'weekday';
@@ -31,6 +36,8 @@ export class AppStateStore {
   showDecorations = $state(true);
   /** In route mode with live trains active, hide unrelated trains by default so boarded trains stay crystal clear */
   onlyRouteTrains = $state(true);
+  /** Exclusive data-layer selection from immediately before the current route began. */
+  private routeLayerSnapshot: RouteLayerSnapshot | null = null;
 
   // === Theme ===
   darkMode = $state(detectInitialDark());
@@ -92,6 +99,19 @@ export class AppStateStore {
     this.setLiveTrains(!this.showLiveTrains);
   }
 
+  /** Enter route mode with live trains while retaining the user's pre-route layer selection. */
+  activateRouteMode(): void {
+    if (this.routeLayerSnapshot === null) {
+      this.routeLayerSnapshot = {
+        showIntervalTimes: this.showIntervalTimes,
+        showLiveTrains: this.showLiveTrains,
+      };
+    }
+    if (!this.showLiveTrains) {
+      this.setLiveTrains(true);
+    }
+  }
+
   setClockSec(sec: number): void {
     const wrapped = ((sec % 86400) + 86400) % 86400;
     this.clockSec = wrapped;
@@ -120,6 +140,14 @@ export class AppStateStore {
     this.destinationStationId = null;
     this.routes = [];
     this.activeRouteIndex = 0;
+    this.trackedTripIndex = null;
+
+    const snapshot = this.routeLayerSnapshot;
+    this.routeLayerSnapshot = null;
+    if (snapshot !== null) {
+      this.showIntervalTimes = snapshot.showIntervalTimes;
+      this.showLiveTrains = snapshot.showLiveTrains;
+    }
   }
 
   openLineExplorer(lineCode?: string): void {
