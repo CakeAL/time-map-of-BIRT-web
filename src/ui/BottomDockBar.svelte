@@ -15,9 +15,45 @@
 
   const speeds: SpeedOption[] = [1, 5, 10, 20, 60, 120];
 
+  let editingExactTime = $state(false);
+  let draftTime = $state('');
+
   function handleClockInput(e: Event) {
     const val = Number((e.currentTarget as HTMLInputElement).value);
     appState.setClockSec(val);
+  }
+
+  function handleExactTimeFocus() {
+    editingExactTime = true;
+    draftTime = formatClockHMS(appState.clockSec);
+  }
+
+  function handleExactTimeInput(e: Event) {
+    const val = (e.currentTarget as HTMLInputElement).value;
+    draftTime = val;
+    if (!val || !val.includes(':')) return;
+    const parts = val.split(':').map(Number);
+    const h = parts[0] ?? 0;
+    const m = parts[1] ?? 0;
+    const s = parts[2] ?? 0;
+    if (!Number.isFinite(h) || !Number.isFinite(m) || !Number.isFinite(s)) return;
+    appState.setClockSec(h * 3600 + m * 60 + s);
+  }
+
+  function handleExactTimeBlur() {
+    editingExactTime = false;
+  }
+
+  function nudgeClock(deltaSec: number) {
+    appState.setClockSec(appState.clockSec + deltaSec);
+  }
+
+  function handleSliderWheel(e: WheelEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    const dir = e.deltaY < 0 || e.deltaX > 0 ? 1 : -1;
+    const stepSec = e.shiftKey ? 10 : e.altKey ? 300 : 60;
+    nudgeClock(dir * stepSec);
   }
 
   function handleMobileTab(tab: MobileTab) {
@@ -49,8 +85,8 @@
   }
 </script>
 
-<!-- Mobile floating M3 Clock Mini-Sheet when Live Trains mode is active -->
-{#if appState.showLiveTrains}
+<!-- Mobile floating M3 Clock Mini-Sheet when Live Trains mode is active (hidden while route sheet is open to avoid overlap) -->
+{#if appState.showLiveTrains && !appState.showRoutePanel}
   <div class="mobile-clock-strip" role="region" aria-label="实时车辆时钟控制">
     <div class="m-clock-top">
       <button
@@ -60,7 +96,18 @@
       >
         <Icon name={appState.isPlaying ? 'pause' : 'play'} size={18} />
       </button>
-      <span class="clock-readout tabular-nums">{formatClockHMS(appState.clockSec)}</span>
+      <label class="clock-picker" title="点击输入精确时刻（时:分:秒）">
+        <input
+          class="clock-readout-input tabular-nums"
+          type="time"
+          step="1"
+          value={editingExactTime ? draftTime : formatClockHMS(appState.clockSec)}
+          onfocus={handleExactTimeFocus}
+          oninput={handleExactTimeInput}
+          onblur={handleExactTimeBlur}
+          aria-label="精确输入时间"
+        />
+      </label>
       <button
         class="m-chip"
         onclick={() => (appState.calendar = appState.calendar === 'weekday' ? 'weekend' : 'weekday')}
@@ -78,16 +125,30 @@
       </button>
       <span class="train-pill tabular-nums">{activeTrainCount} 车</span>
     </div>
-    <input
-      class="time-slider"
-      type="range"
-      min="0"
-      max="86399"
-      step="15"
-      value={Math.floor(appState.clockSec)}
-      oninput={handleClockInput}
-      aria-label="调整时间 00:00 至 24:00"
-    />
+    <div class="slider-row">
+      <button
+        class="nudge-btn"
+        onclick={(e) => nudgeClock(e.shiftKey ? -10 : -60)}
+        title="后退 1 分钟（Shift+点击 10 秒）"
+        aria-label="后退 1 分钟"
+      >−1分</button>
+      <input
+        class="time-slider"
+        type="range"
+        min="0"
+        max="86399"
+        step="1"
+        value={Math.floor(appState.clockSec)}
+        oninput={handleClockInput}
+        aria-label="调整时间 00:00 至 24:00"
+      />
+      <button
+        class="nudge-btn"
+        onclick={(e) => nudgeClock(e.shiftKey ? 10 : 60)}
+        title="前进 1 分钟（Shift+点击 10 秒）"
+        aria-label="前进 1 分钟"
+      >+1分</button>
+    </div>
   </div>
 {/if}
 
@@ -158,23 +219,52 @@
               <Icon name={appState.isPlaying ? 'pause' : 'play'} size={18} />
             </button>
 
-            <div class="slider-group">
+            <div
+              class="slider-group"
+              onwheel={handleSliderWheel}
+              title="拖动粗调 · 滚轮 ±1分钟（Shift+滚轮 ±10秒，Alt+滚轮 ±5分钟）· 点击时间可精确输入"
+            >
               <div class="slider-meta">
-                <span class="clock-readout tabular-nums">{formatClockHMS(appState.clockSec)}</span>
+                <label class="clock-picker" title="点击输入精确时刻（时:分:秒）">
+                  <input
+                    class="clock-readout-input tabular-nums"
+                    type="time"
+                    step="1"
+                    value={editingExactTime ? draftTime : formatClockHMS(appState.clockSec)}
+                    onfocus={handleExactTimeFocus}
+                    oninput={handleExactTimeInput}
+                    onblur={handleExactTimeBlur}
+                    aria-label="精确输入时间"
+                  />
+                </label>
                 <span class="train-count tabular-nums">
                   {appState.timetableLoading ? '加载时刻表…' : `${activeTrainCount} 辆运行中`}
                 </span>
               </div>
-              <input
-                class="time-slider"
-                type="range"
-                min="0"
-                max="86399"
-                step="15"
-                value={Math.floor(appState.clockSec)}
-                oninput={handleClockInput}
-                aria-label="时间轴 00:00 到 24:00"
-              />
+              <div class="slider-row">
+                <button
+                  class="nudge-icon-btn"
+                  onclick={(e) => nudgeClock(e.shiftKey ? -10 : -60)}
+                  title="后退 1 分钟（Shift+点击 10 秒）"
+                  aria-label="后退 1 分钟"
+                >‹</button>
+                <input
+                  class="time-slider"
+                  type="range"
+                  min="0"
+                  max="86399"
+                  step="1"
+                  value={Math.floor(appState.clockSec)}
+                  oninput={handleClockInput}
+                  aria-label="时间轴 00:00 到 24:00"
+                />
+                <button
+                  class="nudge-icon-btn"
+                  onclick={(e) => nudgeClock(e.shiftKey ? 10 : 60)}
+                  title="前进 1 分钟（Shift+点击 10 秒）"
+                  aria-label="前进 1 分钟"
+                >›</button>
+              </div>
             </div>
 
             <div class="cal-toggle" role="group" aria-label="时刻表日期类型">
@@ -500,27 +590,101 @@
   .slider-group {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    width: clamp(106px, 11vw, 185px);
+    gap: 2px;
+    width: clamp(148px, 16vw, 240px);
     flex-shrink: 1;
-    min-width: 96px;
+    min-width: 120px;
   }
 
   .slider-meta {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
     line-height: 1.05;
     white-space: nowrap;
   }
 
-  .clock-readout {
+  .clock-picker {
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+  }
+
+  .clock-readout-input {
+    border: 0;
+    background: transparent;
+    color: #ffffff;
+    font-family: var(--font-num);
     font-size: 13.5px;
     font-weight: 700;
-    color: #ffffff;
     letter-spacing: 0.4px;
+    padding: 0 2px;
+    margin: 0;
+    border-radius: 5px;
+    border-bottom: 1px dashed rgba(216, 229, 255, 0.45);
+    outline: none;
+    color-scheme: dark;
+    cursor: pointer;
+    transition: background 150ms, border-color 150ms;
+  }
+
+  .clock-readout-input:hover,
+  .clock-readout-input:focus {
+    background: rgba(255, 255, 255, 0.14);
+    border-bottom-color: #8cb4ff;
+  }
+
+  .clock-readout-input::-webkit-calendar-picker-indicator {
+    display: none;
+  }
+
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .nudge-icon-btn,
+  .nudge-btn {
+    border: 0;
+    background: rgba(255, 255, 255, 0.12);
+    color: #e6eeff;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 150ms, transform 120ms;
+  }
+
+  .nudge-icon-btn {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .nudge-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
     white-space: nowrap;
+  }
+
+  .nudge-icon-btn:hover,
+  .nudge-btn:hover {
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  .nudge-icon-btn:active,
+  .nudge-btn:active {
+    transform: scale(0.92);
   }
 
   .train-count {
@@ -530,11 +694,14 @@
   }
 
   .time-slider {
+    flex: 1;
+    min-width: 0;
     width: 100%;
-    height: 4px;
+    height: 20px;
     accent-color: #8cb4ff;
     cursor: pointer;
     margin: 0;
+    touch-action: pan-x;
   }
 
   .cal-toggle,

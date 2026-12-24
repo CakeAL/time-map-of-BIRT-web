@@ -189,6 +189,9 @@
     if (plans.length > 0) {
       if (clearSelectedOnRoute || !hadRoute) {
         appState.selectedStationId = null;
+        if (!appState.showLiveTrains) {
+          appState.setLiveTrains(true);
+        }
       }
       if (!appState.showRoutePanel) {
         appState.showRoutePanel = true;
@@ -643,6 +646,27 @@
           lastGestureScale = 1;
         };
 
+        const onKeyDown = (e: KeyboardEvent) => {
+          if (e.code !== 'Space' && e.key !== ' ') return;
+          const el = e.target as HTMLElement | null;
+          if (
+            el &&
+            (el.tagName === 'INPUT' ||
+              el.tagName === 'TEXTAREA' ||
+              el.tagName === 'SELECT' ||
+              el.isContentEditable)
+          ) {
+            return;
+          }
+          if (appState.showLinesModal || appState.showTimetableModal || appState.showLegendDialog) {
+            return;
+          }
+          if (!appState.showLiveTrains) return;
+          e.preventDefault();
+          appState.isPlaying = !appState.isPlaying;
+          requestRender();
+        };
+
         canvas.addEventListener('pointerdown', onPointerDown);
         canvas.addEventListener('pointermove', onPointerMove);
         canvas.addEventListener('pointerup', onPointerUp);
@@ -651,6 +675,7 @@
         canvas.addEventListener('gesturestart', onGestureStart, { passive: false });
         canvas.addEventListener('gesturechange', onGestureChange, { passive: false });
         canvas.addEventListener('gestureend', onGestureEnd, { passive: false });
+        window.addEventListener('keydown', onKeyDown);
         cleanupListeners.push(() => {
           canvas.removeEventListener('pointerdown', onPointerDown);
           canvas.removeEventListener('pointermove', onPointerMove);
@@ -660,6 +685,7 @@
           canvas.removeEventListener('gesturestart', onGestureStart);
           canvas.removeEventListener('gesturechange', onGestureChange);
           canvas.removeEventListener('gestureend', onGestureEnd);
+          window.removeEventListener('keydown', onKeyDown);
         });
 
         // Background prefetch current calendar timetable right after first frame renders

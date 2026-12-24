@@ -86,11 +86,13 @@
     expandedLegs = { ...expandedLegs, [idx]: !expandedLegs[idx] };
   }
 
-  // Mobile draggable M3 Bottom Sheet state (0 = expanded 74vh, 1 = half 46vh)
-  let sheetHeightVh = $state(62);
+  // Mobile draggable M3 Bottom Sheet state (half 46vh / default 68vh / expanded 78vh)
+  let sheetHeightVh = $state(68);
   let dragStartY = 0;
-  let dragStartH = 62;
+  let dragStartH = 68;
+  let dragStartTime = 0;
   let isDraggingSheet = $state(false);
+  let resetHeightTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Always sync input text cleanly whenever origin/destination IDs change externally (e.g. clicking map stations!)
   // Use untrack for activeInput so focusing/typing in the input never retriggers this effect and clears focus state.
@@ -222,9 +224,15 @@
   }
 
   function onSheetHandleDown(e: PointerEvent) {
+    if ((e.target as HTMLElement | null)?.closest('button')) return;
+    if (resetHeightTimer) {
+      clearTimeout(resetHeightTimer);
+      resetHeightTimer = null;
+    }
     isDraggingSheet = true;
     dragStartY = e.clientY;
     dragStartH = sheetHeightVh;
+    dragStartTime = performance.now();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
 
@@ -232,19 +240,27 @@
     if (!isDraggingSheet) return;
     const dy = dragStartY - e.clientY;
     const deltaVh = (dy / window.innerHeight) * 100;
-    sheetHeightVh = Math.max(24, Math.min(82, dragStartH + deltaVh));
+    sheetHeightVh = Math.max(18, Math.min(82, dragStartH + deltaVh));
   }
 
-  function onSheetHandleUp() {
+  function onSheetHandleUp(e: PointerEvent) {
     if (!isDraggingSheet) return;
     isDraggingSheet = false;
-    if (sheetHeightVh < 32) {
+    const dy = e.clientY - dragStartY;
+    const dt = Math.max(1, performance.now() - dragStartTime);
+    const velPxPerMs = dy / dt;
+
+    if (sheetHeightVh < 32 || (velPxPerMs > 0.55 && dy > 48)) {
       closeMobileSheet();
-      sheetHeightVh = 62;
+      // Keep current sheetHeightVh while animating off-screen so height never jumps & flickers!
+      resetHeightTimer = setTimeout(() => {
+        if (!appState.showRoutePanel) sheetHeightVh = 68;
+        resetHeightTimer = null;
+      }, 320);
     } else if (sheetHeightVh < 54) {
-      sheetHeightVh = 44;
+      sheetHeightVh = 46;
     } else {
-      sheetHeightVh = 74;
+      sheetHeightVh = 78;
     }
   }
 </script>
@@ -277,6 +293,7 @@
     <button class="mobile-close" onclick={closeMobileSheet}>收起</button>
   </div>
 
+  <div class="panel-scroll">
   <div class="search-box">
     <div class="inputs-col">
       <div class={['field', { focused: activeInput === 'origin' }]}>
@@ -650,6 +667,7 @@
       </div>
     {/if}
   {/if}
+  </div>
 </aside>
 
 <style>
@@ -686,6 +704,15 @@
 
   .sheet-handle-row {
     display: none;
+  }
+
+  .panel-scroll {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: hidden;
   }
 
   .search-box {
@@ -1593,12 +1620,20 @@
       right: 0;
       bottom: calc(72px + env(safe-area-inset-bottom, 0px));
       width: 100%;
-      height: var(--sheet-h, 62vh);
+      height: var(--sheet-h, 68vh);
       max-height: min(82dvh, 82vh);
-      border-radius: 28px 28px 0 0;
-      transform: translateY(115%);
+      padding: 6px 12px 12px;
+      gap: 6px;
+      border-radius: 24px 24px 0 0;
+      transform: translate3d(0, 115%, 0);
       opacity: 0;
       pointer-events: none;
+      will-change: transform, height;
+      transition:
+        background-color 260ms var(--m3-easing-standard),
+        height 260ms var(--m3-easing-emphasized-decel),
+        transform 260ms var(--m3-easing-emphasized-decel),
+        opacity 200ms;
     }
 
     .route-panel.dragging {
@@ -1606,7 +1641,7 @@
     }
 
     .route-panel.mobile-open {
-      transform: translateY(0);
+      transform: translate3d(0, 0, 0);
       opacity: 1;
       pointer-events: auto;
     }
@@ -1617,9 +1652,50 @@
       justify-content: center;
       position: relative;
       flex-shrink: 0;
-      padding: 6px 0 8px;
+      padding: 4px 0 6px;
       touch-action: none;
       cursor: grab;
+    }
+
+    /* Unified scroll container on mobile so search/time/tabs scroll cleanly up out of the way */
+    .panel-scroll {
+      gap: 7px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      overscroll-behavior: contain;
+      touch-action: pan-y;
+      -webkit-overflow-scrolling: touch;
+      padding-bottom: 6px;
+    }
+
+    .route-detail {
+      flex: none;
+      min-height: auto;
+      overflow: visible;
+      padding-right: 0;
+    }
+
+    .inputs-col {
+      gap: 5px;
+    }
+
+    .field {
+      height: 36px;
+      padding: 0 12px;
+      gap: 8px;
+    }
+
+    .swap-col {
+      gap: 5px;
+    }
+
+    .round-btn {
+      width: 34px;
+      height: 34px;
+    }
+
+    .route-train-filter {
+      padding: 5px 10px;
     }
 
     .sheet-handle {
