@@ -15,6 +15,7 @@
   } from './aiSymbols';
   import { formatDistanceKm } from './formatters';
   import Icon from './Icon.svelte';
+  import LineBadge from './LineBadge.svelte';
   import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
 
   interface Props {
@@ -271,11 +272,43 @@
     SR_S6: 'S6',
   };
 
-  function displayLineTitle(l: LineInfo): { num: string; rest: string; hint: string } {
-    const m = l.name.match(/^(\d+)(.*)$/);
-    if (m) return { num: m[1], rest: m[2], hint: '' };
-    return { num: '', rest: l.name, hint: LINE_CODE_HINT[l.code] ?? '' };
-  }
+  // Official BJMINI.ai English line subtitles
+  const LINE_EN_NAME: Record<string, string> = {
+    M1: 'Line 1 · Ba Tong',
+    M2: 'Line 2',
+    M3: 'Line 3',
+    M4: 'Line 4 · Da Xing',
+    M5: 'Line 5',
+    M6: 'Line 6',
+    M7: 'Line 7',
+    M8: 'Line 8',
+    M9: 'Line 9',
+    M10: 'Line 10',
+    M11: 'Line 11',
+    M12: 'Line 12',
+    M13: 'Line 13',
+    M14: 'Line 14',
+    M15: 'Line 15',
+    M16: 'Line 16',
+    M17: 'Line 17',
+    M18: 'Line 18',
+    M19: 'Line 19',
+    M24: 'Yi Zhuang Line',
+    M25: 'Fang Shan Line',
+    M25Y: 'Yan Fang Line',
+    M26: 'Line S1',
+    M27: 'Chang Ping Line',
+    M29: 'Xi Jiao Line',
+    T1: 'Yi Zhuang T1 Line',
+    M34: 'Capital Airport Express',
+    M35: 'Daxing Airport Express',
+    SR_S1: 'Suburban Railway Line S1',
+    SR_S2: 'Suburban Railway Line S2',
+    SR_S5: 'Suburban Railway Line S5',
+    SR_S6: 'Suburban Railway Line S6',
+  };
+
+
 </script>
 
 {#if appState.showLinesModal}
@@ -311,22 +344,26 @@
             {#each metroLines as line (line.code)}
               <button
                 class="line-tile"
-                style:background={lineBg(line)}
-                style:color={lineFg(line)}
+                style={`--tile-hex:${lineBg(line)};--tile-light-hex:${line.color}`}
                 onclick={() => openLine(line.code)}
               >
-                <div class="tile-main">
-                  {#if displayLineTitle(line).num}
-                    <span class="tile-num tabular-nums">{displayLineTitle(line).num}</span>
-                  {/if}
-                  <span class="tile-name">{displayLineTitle(line).rest}</span>
-                  {#if displayLineTitle(line).hint}
-                    <span class="tile-hint tabular-nums">（{displayLineTitle(line).hint}）</span>
-                  {/if}
+                <div class="tile-badge-wrap">
+                  <LineBadge {line} size={44} darkMode={appState.darkMode} />
                 </div>
-                <span class="tile-meta tabular-nums">
-                  {lineStationCount.get(line.code) ?? 0} 站{line.isLoop ? ' · 环线' : ''}
-                </span>
+                <div class="tile-body">
+                  <div class="tile-main">
+                    <span class="tile-name">{line.name}</span>
+                    {#if LINE_CODE_HINT[line.code]}
+                      <span class="tile-hint tabular-nums">({LINE_CODE_HINT[line.code]})</span>
+                    {/if}
+                  </div>
+                  {#if LINE_EN_NAME[line.code]}
+                    <span class="tile-en">{LINE_EN_NAME[line.code]}</span>
+                  {/if}
+                  <span class="tile-meta tabular-nums">
+                    {lineStationCount.get(line.code) ?? 0} 站{line.isLoop ? ' · 环线' : ''}
+                  </span>
+                </div>
               </button>
             {/each}
           </div>
@@ -336,17 +373,24 @@
             {#each suburbanLines as line (line.code)}
               <button
                 class="line-tile sub-tile"
-                style:background={lineBg(line)}
-                style:color={lineFg(line)}
+                style={`--tile-hex:${lineBg(line)};--tile-light-hex:${line.color}`}
                 onclick={() => openLine(line.code)}
               >
-                <div class="tile-main">
-                  <span class="tile-name">{displayLineTitle(line).rest}</span>
-                  {#if displayLineTitle(line).hint}
-                    <span class="tile-hint tabular-nums">（{displayLineTitle(line).hint}）</span>
-                  {/if}
+                <div class="tile-badge-wrap">
+                  <LineBadge {line} size={44} darkMode={appState.darkMode} />
                 </div>
-                <span class="tile-meta tabular-nums">{lineStationCount.get(line.code) ?? 0} 站 · 市郊铁路</span>
+                <div class="tile-body">
+                  <div class="tile-main">
+                    <span class="tile-name">{line.name}</span>
+                    {#if LINE_CODE_HINT[line.code]}
+                      <span class="tile-hint tabular-nums">({LINE_CODE_HINT[line.code]})</span>
+                    {/if}
+                  </div>
+                  {#if LINE_EN_NAME[line.code]}
+                    <span class="tile-en">{LINE_EN_NAME[line.code]}</span>
+                  {/if}
+                  <span class="tile-meta tabular-nums">{lineStationCount.get(line.code) ?? 0} 站 · 市郊铁路</span>
+                </div>
               </button>
             {/each}
           </div>
@@ -364,7 +408,7 @@
             >
               ← 所有线路
             </button>
-            <div class="hero-line-badge tabular-nums">{activeLine.shortName}</div>
+            <LineBadge line={activeLine} size={46} darkMode={appState.darkMode} onHero />
             <div>
               <h2>{activeLine.name}</h2>
               <p class="tabular-nums">
@@ -713,63 +757,106 @@
   }
 
   .line-tile {
+    --tile-ink: color-mix(in srgb, var(--tile-light-hex) 62%, #181c24);
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 4px;
-    padding: 11px 14px;
-    border-radius: 16px;
-    border: 0;
+    align-items: center;
+    gap: 11px;
+    padding: 10px 12px;
+    border-radius: 20px;
+    border: 1px solid color-mix(in srgb, var(--tile-hex) 20%, var(--md-outline-variant));
+    background: color-mix(in srgb, var(--tile-hex) 6%, var(--md-surface-low));
+    color: var(--md-on-surface);
     cursor: pointer;
     text-align: left;
-    box-shadow: 0 3px 10px rgba(8, 16, 40, 0.14);
+    box-shadow: 0 1px 3px rgba(8, 16, 40, 0.06);
     transition:
       transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1),
-      box-shadow 180ms;
+      background-color 180ms var(--m3-easing-standard),
+      border-color 180ms var(--m3-easing-standard),
+      box-shadow 180ms var(--m3-easing-standard);
+  }
+
+  :global(:root[data-theme='dark']) .line-tile {
+    --tile-ink: color-mix(in srgb, var(--tile-hex) 34%, #f1f5ff);
+    background: color-mix(in srgb, var(--tile-hex) 10%, var(--md-surface-high));
+    border-color: color-mix(in srgb, var(--tile-hex) 26%, var(--md-outline-variant));
+    box-shadow: 0 2px 6px rgba(2, 6, 18, 0.24);
   }
 
   .line-tile:hover {
-    transform: translateY(-2px) scale(1.02);
-    box-shadow: 0 8px 20px rgba(8, 16, 40, 0.22);
+    transform: translateY(-2px);
+    background: color-mix(in srgb, var(--tile-hex) 13%, var(--md-surface-low));
+    border-color: color-mix(in srgb, var(--tile-hex) 48%, var(--md-outline-variant));
+    box-shadow: 0 6px 18px color-mix(in srgb, var(--tile-hex) 16%, rgba(8, 16, 40, 0.14));
   }
 
-  .line-tile.sub-tile {
-    background-image: repeating-linear-gradient(
-      -45deg,
-      rgba(255, 255, 255, 0.08) 0 8px,
-      transparent 8px 16px
-    );
+  :global(:root[data-theme='dark']) .line-tile:hover {
+    background: color-mix(in srgb, var(--tile-hex) 18%, var(--md-surface-highest));
+    border-color: color-mix(in srgb, var(--tile-hex) 56%, var(--md-outline-variant));
+    box-shadow: 0 8px 22px rgba(2, 6, 18, 0.42);
+  }
+
+  .line-tile:hover .tile-badge-wrap {
+    transform: scale(1.07);
+  }
+
+  .tile-badge-wrap {
+    display: inline-flex;
+    flex-shrink: 0;
+    transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  .tile-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+    gap: 2px;
   }
 
   .tile-main {
     display: flex;
     align-items: baseline;
-    gap: 3px;
-    line-height: 1.1;
-  }
-
-  .tile-num {
-    font-family: var(--font-num);
-    font-size: 24px;
-    font-weight: 800;
-    letter-spacing: -0.5px;
+    gap: 4px;
+    line-height: 1.2;
+    min-width: 0;
   }
 
   .tile-name {
-    font-size: 14px;
+    font-size: 14.5px;
     font-weight: 700;
+    color: var(--tile-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .tile-hint {
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 600;
-    opacity: 0.88;
+    color: var(--md-on-surface-variant);
+    opacity: 0.85;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .tile-en {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--tile-ink);
+    opacity: 0.72;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .tile-meta {
-    font-size: 11px;
-    opacity: 0.86;
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--md-on-surface-variant);
+    opacity: 0.8;
+    margin-top: 1px;
   }
 
   /* View 2: Detail Hero */
@@ -811,20 +898,6 @@
 
   .dir-flip-btn.static-loop {
     cursor: default;
-  }
-
-  .hero-line-badge {
-    min-width: 40px;
-    height: 40px;
-    padding: 0 10px;
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.22);
-    border: 1.5px solid rgba(255, 255, 255, 0.42);
-    display: grid;
-    place-items: center;
-    font-family: var(--font-num);
-    font-size: 18px;
-    font-weight: 800;
   }
 
   .lx-detail-hero h2 {
@@ -1194,6 +1267,21 @@
 
     .line-tile-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .line-tile {
+      padding: 8px 10px;
+      gap: 8px;
+      border-radius: 18px;
+    }
+
+    .tile-name {
+      font-size: 13.5px;
+    }
+
+    .tile-hint {
+      display: none;
     }
 
     .lx-grid-body {
