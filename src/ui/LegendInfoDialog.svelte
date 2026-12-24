@@ -1,6 +1,7 @@
 <script lang="ts">
   import { appState } from '../core/layerStore.svelte';
   import Icon from './Icon.svelte';
+  import { m3Backdrop, m3EmphasizedAccel, m3Modal } from './transitions';
 
   function close() {
     appState.showLegendDialog = false;
@@ -9,7 +10,13 @@
 </script>
 
 {#if appState.showLegendDialog}
-  <div class="dialog-backdrop" role="presentation" onclick={close}>
+  <div
+    class="dialog-backdrop"
+    role="presentation"
+    onclick={close}
+    in:m3Backdrop={{ duration: 220 }}
+    out:m3Backdrop={{ duration: 180 }}
+  >
     <div
       class="legend-dialog"
       role="dialog"
@@ -18,6 +25,8 @@
       tabindex="-1"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.key === 'Escape' && close()}
+      in:m3Modal={{ duration: 300, y: 16, startScale: 0.93 }}
+      out:m3Modal={{ duration: 190, y: 10, startScale: 0.95, easing: m3EmphasizedAccel }}
     >
       <!-- Authentic Figure 1 Hero Banner with seamless BJMINI.ai Lattice + Beijing Calligraphy + BIRT Seal -->
       <div class="hero-banner">
@@ -242,18 +251,7 @@
     color: #f0f5ff;
     border: 1.5px solid rgba(182, 208, 255, 0.3);
     box-shadow: 0 28px 72px rgba(3, 8, 24, 0.62);
-    animation: dialogIn 260ms var(--m3-easing-emphasized-decel);
-  }
-
-  @keyframes dialogIn {
-    from {
-      opacity: 0;
-      transform: scale(0.93) translateY(14px);
-    }
-    to {
-      opacity: 1;
-      transform: scale(1) translateY(0);
-    }
+    will-change: transform, opacity;
   }
 
   .hero-banner {

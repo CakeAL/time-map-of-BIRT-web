@@ -8,7 +8,9 @@
   } from '../core/types';
   import { formatClockHM } from './formatters';
   import Icon from './Icon.svelte';
+  import LineBadge from './LineBadge.svelte';
   import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
+  import { m3Backdrop, m3EmphasizedAccel, m3Modal } from './transitions';
 
   interface Props {
     net: NetworkData;
@@ -296,7 +298,13 @@
 </script>
 
 {#if appState.showTimetableModal}
-  <div class="tt-backdrop" role="presentation" onclick={close}>
+  <div
+    class="tt-backdrop"
+    role="presentation"
+    onclick={close}
+    in:m3Backdrop={{ duration: 220 }}
+    out:m3Backdrop={{ duration: 180 }}
+  >
     <div
       class="tt-modal"
       style={m3Style}
@@ -306,12 +314,14 @@
       tabindex="-1"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.key === 'Escape' && close()}
+      in:m3Modal={{ duration: 300, y: 18, startScale: 0.94 }}
+      out:m3Modal={{ duration: 190, y: 10, startScale: 0.96, easing: m3EmphasizedAccel }}
     >
       <!-- Dynamic Large Line-Color M3 Hero Header (smoothly re-themes when switching lines!) -->
       <div class="tt-hero" style:background={heroColor} style:color={heroFg}>
         <div class="hero-main">
           {#if activeLine}
-            <div class="line-emblem tabular-nums">{activeLine.shortName}</div>
+            <LineBadge line={activeLine} size={46} darkMode={appState.darkMode} onHero />
           {/if}
           <div class="hero-titles">
             <h3>{station ? `${withStationSuffix(station.name)} · 列车时刻表` : '车站列车时刻表'}</h3>
@@ -451,6 +461,8 @@
 
         <!-- Clean Zebra-Striped Hour Grid with M3 Circular Ring Badges for Short-Turn Trains -->
         <div class="tt-scroll">
+          {#key `${station?.id}:${selectedLineCode}:${selectedDir}:${appState.calendar}`}
+          <div class="tt-grid-stage">
           {#if appState.timetableLoading || !timetable}
             <div class="empty-msg">正在加载{appState.calendar === 'weekday' ? '工作日' : '双休日'}时刻表…</div>
           {:else if hourRows.length === 0}
@@ -490,6 +502,8 @@
               </div>
             {/each}
           {/if}
+          </div>
+          {/key}
         </div>
 
         <!-- Official-Style Bottom Legend (Short-turn rings + Through-running + Express non-stop + Layover dashed boxes) -->
@@ -568,19 +582,8 @@
     color: var(--md-on-surface);
     border: 1px solid var(--md-outline-variant);
     box-shadow: 0 24px 64px rgba(4, 10, 28, 0.44);
-    animation: modalSpring 260ms var(--m3-easing-emphasized-decel);
+    will-change: transform, opacity;
     transition: background-color 260ms var(--m3-easing-standard);
-  }
-
-  @keyframes modalSpring {
-    from {
-      opacity: 0;
-      transform: translateY(18px) scale(0.95);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
   }
 
   /* Dynamic Full-Bleed Line Color Hero */
@@ -600,21 +603,6 @@
     align-items: center;
     gap: 14px;
     min-width: 0;
-  }
-
-  .line-emblem {
-    min-width: 48px;
-    height: 48px;
-    padding: 0 10px;
-    border-radius: 16px;
-    background: color-mix(in srgb, currentColor 16%, transparent);
-    border: 1.5px solid color-mix(in srgb, currentColor 36%, transparent);
-    display: grid;
-    place-items: center;
-    font-size: 20px;
-    font-weight: 800;
-    color: inherit;
-    flex-shrink: 0;
   }
 
   .hero-titles h3 {
@@ -881,6 +869,21 @@
     background: var(--md-surface-low);
   }
 
+  .tt-grid-stage {
+    animation: ttSharedAxisIn 240ms var(--m3-easing-emphasized-decel) both;
+  }
+
+  @keyframes ttSharedAxisIn {
+    from {
+      opacity: 0;
+      transform: translate3d(14px, 0, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
   .empty-msg {
     padding: 40px 16px;
     text-align: center;
@@ -1106,13 +1109,6 @@
 
     .tt-hero {
       padding: 12px 14px;
-    }
-
-    .line-emblem {
-      min-width: 40px;
-      height: 40px;
-      font-size: 17px;
-      border-radius: 13px;
     }
 
     .hero-titles h3 {

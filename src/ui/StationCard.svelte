@@ -3,6 +3,7 @@
   import type { LineInfo, StationInfo } from '../core/types';
   import Icon from './Icon.svelte';
   import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
+  import { m3EmphasizedAccel, m3Sheet } from './transitions';
 
   interface Props {
     station: StationInfo | null;
@@ -55,7 +56,14 @@
 </script>
 
 {#if station}
-  <div class="station-card" style={m3Style} role="region" aria-label="站点详情">
+  <div
+    class="station-card"
+    style={m3Style}
+    role="region"
+    aria-label="站点详情"
+    in:m3Sheet={{ duration: 260, y: -12, startScale: 0.94 }}
+    out:m3Sheet={{ duration: 170, y: -8, startScale: 0.96, easing: m3EmphasizedAccel }}
+  >
     <div class="card-hero" style:background={heroBg} style:color={heroFg}>
       <div class="hero-left">
         <div class="title-row">
@@ -124,19 +132,8 @@
     color: var(--md-on-surface);
     border: 1px solid var(--md-outline-variant);
     box-shadow: 0 16px 40px rgba(8, 16, 40, 0.22);
-    animation: cardSpring 280ms cubic-bezier(0.22, 1.25, 0.36, 1);
+    will-change: transform, opacity;
     transition: background-color 260ms var(--m3-easing-standard), border-color 260ms;
-  }
-
-  @keyframes cardSpring {
-    from {
-      opacity: 0;
-      transform: translateY(-10px) scale(0.94);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
   }
 
   .card-hero {

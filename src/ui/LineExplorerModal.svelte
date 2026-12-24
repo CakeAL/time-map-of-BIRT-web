@@ -17,6 +17,13 @@
   import Icon from './Icon.svelte';
   import LineBadge from './LineBadge.svelte';
   import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
+  import {
+    type ContainerSourceRect,
+    m3Backdrop,
+    m3ContainerTransform,
+    m3EmphasizedAccel,
+    m3Modal,
+  } from './transitions';
 
   interface Props {
     net: NetworkData;
@@ -31,13 +38,38 @@
   let reversed = $state(false);
   let selectedBranch = $state<'main' | 'branch'>('main');
   let axisEl = $state<HTMLDivElement | null>(null);
+  let modalEl = $state<HTMLDivElement | null>(null);
+  let originRect = $state<ContainerSourceRect | null>(null);
+  let openedFromCode = $state<string | null>(null);
 
-  // Sync external pre-selected line if set via appState
+  function measureTileRect(tileEl: Element | null): ContainerSourceRect | null {
+    if (!tileEl) return null;
+    const tr = tileEl.getBoundingClientRect();
+    if (tr.width <= 0 || tr.height <= 0) return null;
+    return { left: tr.left, top: tr.top, width: tr.width, height: tr.height };
+  }
+
+  // Sync open/close state: always clear previous selection when closed or opened without a target line
   $effect(() => {
-    if (appState.showLinesModal && appState.explorerLineCode) {
-      selectedLineCode = appState.explorerLineCode;
-      reversed = false;
-      selectedBranch = 'main';
+    if (appState.showLinesModal) {
+      if (appState.explorerLineCode) {
+        if (selectedLineCode !== appState.explorerLineCode) {
+          originRect = null;
+          openedFromCode = null;
+        }
+        selectedLineCode = appState.explorerLineCode;
+        reversed = false;
+        selectedBranch = 'main';
+      } else {
+        selectedLineCode = null;
+        originRect = null;
+        openedFromCode = null;
+      }
+    } else {
+      selectedLineCode = null;
+      appState.explorerLineCode = null;
+      originRect = null;
+      openedFromCode = null;
     }
   });
 
@@ -56,6 +88,7 @@
       : '#0B173B',
   );
   const activeFg = $derived(contrastOnHex(activeColor));
+  const gridM3Style = $derived(buildM3StyleVars('#0B173B', appState.darkMode));
   const m3Style = $derived(buildM3StyleVars(activeLine?.color ?? '#0B173B', appState.darkMode));
 
   interface SchematicNode {
@@ -215,7 +248,10 @@
     return counts;
   });
 
-  function openLine(code: string) {
+  function openLine(code: string, sourceEl?: Element | null) {
+    const targetTile = sourceEl ?? modalEl?.querySelector(`[data-line-code="${code}"]`) ?? null;
+    originRect = measureTileRect(targetTile);
+    openedFromCode = code;
     selectedLineCode = code;
     appState.explorerLineCode = code;
     reversed = false;
@@ -224,6 +260,16 @@
       axisEl.scrollLeft = 0;
       axisEl.scrollTop = 0;
     }
+  }
+
+  function backToGrid() {
+    if (selectedLineCode && selectedLineCode !== openedFromCode && modalEl) {
+      const tileEl = modalEl.querySelector(`[data-line-code="${selectedLineCode}"]`);
+      const fresh = measureTileRect(tileEl);
+      if (fresh) originRect = fresh;
+    }
+    selectedLineCode = null;
+    appState.explorerLineCode = null;
   }
 
   function close() {
@@ -312,103 +358,136 @@
 </script>
 
 {#if appState.showLinesModal}
-  <div class="lx-backdrop" role="presentation" onclick={close}>
+  <div
+    class="lx-backdrop"
+    role="presentation"
+    onclick={close}
+    in:m3Backdrop={{ duration: 220 }}
+    out:m3Backdrop={{ duration: 180 }}
+  >
+    <!-- VIEW 1: Authentic BJMINI.ai + M3 Line Grid (stays mounted & gently recessed behind a soft M3 scrim) -->
     <div
-      class="lx-modal"
-      style={`${m3Style};--line-hex:${activeColor}`}
+      bind:this={modalEl}
+      class={['lx-modal', 'lx-grid-modal', { receded: Boolean(activeLine) }]}
+      style={gridM3Style}
       role="dialog"
-      aria-modal="true"
+      aria-modal={!activeLine}
+      aria-hidden={Boolean(activeLine)}
       aria-label="北京轨道交通线路图鉴"
       tabindex="-1"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.key === 'Escape' && close()}
+      in:m3Modal={{ duration: 300, y: 18, startScale: 0.93 }}
+      out:m3Modal={{ duration: 190, y: 10, startScale: 0.95, easing: m3EmphasizedAccel }}
     >
-      {#if !activeLine}
-        <!-- VIEW 1: Authentic BJMINI.ai + Beijing Subway Official Grid of All Lines -->
-        <div class="lx-grid-head">
-          <div class="lx-head-left">
-            <img src="./assets/icon-scallop-ring.svg" alt="" class="lx-ring-icon" />
-            <div>
-              <h2>线路图鉴 · 单线区间用时</h2>
-              <p>点击任意线路进入原稿风格区间纵览，点击站点即可在地图上精准定位</p>
-            </div>
-          </div>
-          <button class="lx-close light" onclick={close} aria-label="关闭">
-            <Icon name="close" size={20} />
-          </button>
-        </div>
-
-        <div class="lx-grid-body">
-          <div class="lx-sec-title">城市轨道交通（地铁 · 有轨电车 · 机场线）</div>
-          <div class="line-tile-grid">
-            {#each metroLines as line (line.code)}
-              <button
-                class="line-tile"
-                style={`--tile-hex:${lineBg(line)};--tile-light-hex:${line.color}`}
-                onclick={() => openLine(line.code)}
-              >
-                <div class="tile-badge-wrap">
-                  <LineBadge {line} size={44} darkMode={appState.darkMode} />
-                </div>
-                <div class="tile-body">
-                  <div class="tile-main">
-                    <span class="tile-name">{line.name}</span>
-                    {#if LINE_CODE_HINT[line.code]}
-                      <span class="tile-hint tabular-nums">({LINE_CODE_HINT[line.code]})</span>
-                    {/if}
-                  </div>
-                  {#if LINE_EN_NAME[line.code]}
-                    <span class="tile-en">{LINE_EN_NAME[line.code]}</span>
-                  {/if}
-                  <span class="tile-meta tabular-nums">
-                    {lineStationCount.get(line.code) ?? 0} 站{line.isLoop ? ' · 环线' : ''}
-                  </span>
-                </div>
-              </button>
-            {/each}
-          </div>
-
-          <div class="lx-sec-title sub">北京市郊铁路（不并网单独计费 · 含 12306 车次）</div>
-          <div class="line-tile-grid suburban-grid">
-            {#each suburbanLines as line (line.code)}
-              <button
-                class="line-tile sub-tile"
-                style={`--tile-hex:${lineBg(line)};--tile-light-hex:${line.color}`}
-                onclick={() => openLine(line.code)}
-              >
-                <div class="tile-badge-wrap">
-                  <LineBadge {line} size={44} darkMode={appState.darkMode} />
-                </div>
-                <div class="tile-body">
-                  <div class="tile-main">
-                    <span class="tile-name">{line.name}</span>
-                    {#if LINE_CODE_HINT[line.code]}
-                      <span class="tile-hint tabular-nums">({LINE_CODE_HINT[line.code]})</span>
-                    {/if}
-                  </div>
-                  {#if LINE_EN_NAME[line.code]}
-                    <span class="tile-en">{LINE_EN_NAME[line.code]}</span>
-                  {/if}
-                  <span class="tile-meta tabular-nums">{lineStationCount.get(line.code) ?? 0} 站 · 市郊铁路</span>
-                </div>
-              </button>
-            {/each}
+      <div class="lx-grid-head">
+        <div class="lx-head-left">
+          <img src="./assets/icon-scallop-ring.svg" alt="" class="lx-ring-icon" />
+          <div>
+            <h2>线路图鉴 · 单线区间用时</h2>
+            <p>点击任意线路进入原稿风格区间纵览，点击站点即可在地图上精准定位</p>
           </div>
         </div>
-      {:else}
-        <!-- VIEW 2: Dynamic M3 + Authentic BJMINI.ai Horizontal Schematic Axis -->
+        <button class="lx-close light" onclick={close} aria-label="关闭">
+          <Icon name="close" size={20} />
+        </button>
+      </div>
+
+      <div class="lx-grid-body">
+        <div class="lx-sec-title">城市轨道交通（地铁 · 有轨电车 · 机场线）</div>
+        <div class="line-tile-grid">
+          {#each metroLines as line (line.code)}
+            <button
+              class="line-tile"
+              data-line-code={line.code}
+              style={`--tile-hex:${lineBg(line)};--tile-light-hex:${line.color}`}
+              onclick={(e) => openLine(line.code, e.currentTarget)}
+            >
+              <div class="tile-badge-wrap">
+                <LineBadge {line} size={44} darkMode={appState.darkMode} />
+              </div>
+              <div class="tile-body">
+                <div class="tile-main">
+                  <span class="tile-name">{line.name}</span>
+                  {#if LINE_CODE_HINT[line.code]}
+                    <span class="tile-hint tabular-nums">({LINE_CODE_HINT[line.code]})</span>
+                  {/if}
+                </div>
+                {#if LINE_EN_NAME[line.code]}
+                  <span class="tile-en">{LINE_EN_NAME[line.code]}</span>
+                {/if}
+                <span class="tile-meta tabular-nums">
+                  {lineStationCount.get(line.code) ?? 0} 站{line.isLoop ? ' · 环线' : ''}
+                </span>
+              </div>
+            </button>
+          {/each}
+        </div>
+
+        <div class="lx-sec-title sub">北京市郊铁路（不并网单独计费 · 含 12306 车次）</div>
+        <div class="line-tile-grid suburban-grid">
+          {#each suburbanLines as line (line.code)}
+            <button
+              class="line-tile sub-tile"
+              data-line-code={line.code}
+              style={`--tile-hex:${lineBg(line)};--tile-light-hex:${line.color}`}
+              onclick={(e) => openLine(line.code, e.currentTarget)}
+            >
+              <div class="tile-badge-wrap">
+                <LineBadge {line} size={44} darkMode={appState.darkMode} />
+              </div>
+              <div class="tile-body">
+                <div class="tile-main">
+                  <span class="tile-name">{line.name}</span>
+                  {#if LINE_CODE_HINT[line.code]}
+                    <span class="tile-hint tabular-nums">({LINE_CODE_HINT[line.code]})</span>
+                  {/if}
+                </div>
+                {#if LINE_EN_NAME[line.code]}
+                  <span class="tile-en">{LINE_EN_NAME[line.code]}</span>
+                {/if}
+                <span class="tile-meta tabular-nums">{lineStationCount.get(line.code) ?? 0} 站 · 市郊铁路</span>
+              </div>
+            </button>
+          {/each}
+        </div>
+      </div>
+    </div>
+
+    {#if activeLine}
+      <!-- Synchronized M3 inner scrim: keeps the line grid softly visible underneath; clicking it returns smoothly to the grid -->
+      <div
+        class="lx-detail-scrim"
+        role="presentation"
+        onclick={(e) => {
+          e.stopPropagation();
+          backToGrid();
+        }}
+        in:m3Backdrop={{ duration: 240 }}
+        out:m3Backdrop={{ duration: 200 }}
+      ></div>
+
+      <!-- VIEW 2: Compact M3 Container Transform card expanding directly out of the clicked line card -->
+      <div
+        class="lx-modal lx-detail-modal"
+        style={`${m3Style};--line-hex:${activeColor}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${activeLine.name} 区间用时`}
+        tabindex="-1"
+        onclick={(e) => e.stopPropagation()}
+        onkeydown={(e) => e.key === 'Escape' && backToGrid()}
+        in:m3ContainerTransform={{ sourceRect: originRect, duration: 380 }}
+        out:m3ContainerTransform={{ sourceRect: originRect, duration: 250, reverse: true }}
+      >
         <div class="lx-detail-hero" style:background={activeColor} style:color={activeFg}>
           <div class="hero-left-group">
-            <button
-              class="back-btn"
-              onclick={() => {
-                selectedLineCode = null;
-                appState.explorerLineCode = null;
-              }}
-            >
+            <button class="back-btn" onclick={backToGrid}>
               ← 所有线路
             </button>
-            <LineBadge line={activeLine} size={46} darkMode={appState.darkMode} onHero />
+            <span class="hero-badge-pop">
+              <LineBadge line={activeLine} size={46} darkMode={appState.darkMode} onHero />
+            </span>
             <div>
               <h2>{activeLine.name}</h2>
               <p class="tabular-nums">
@@ -453,6 +532,7 @@
 
         <!-- Horizontal Scrollable Authentic BJMINI.ai Line Axis -->
         <div class="axis-stage">
+          {#key `${activeLine.code}:${reversed}:${selectedBranch}`}
           <div
             class={['h-axis', { suburban: activeLine.style === 'suburban_double' }]}
             bind:this={axisEl}
@@ -612,9 +692,10 @@
               <div class="loop-cap">↺ 环行回 {lineSchematic.nodes[0]?.station.name}</div>
             {/if}
           </div>
+          {/key}
         </div>
-      {/if}
-    </div>
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -631,6 +712,8 @@
   }
 
   .lx-modal {
+    grid-area: 1 / 1;
+    position: relative;
     --qf-fill: color-mix(in srgb, var(--line-hex) 18%, #ffffff);
     --sym-bg: #ffffff;
     --sym-halo: #ffffff;
@@ -645,7 +728,31 @@
     color: var(--md-on-surface);
     border: 1px solid var(--md-outline-variant);
     box-shadow: 0 28px 72px rgba(4, 10, 32, 0.45);
-    animation: lxIn 260ms var(--m3-easing-emphasized-decel);
+    contain: layout style paint;
+    will-change: transform, opacity;
+  }
+
+  .lx-grid-modal {
+    z-index: 1;
+    transition: transform 320ms var(--m3-easing-emphasized-decel);
+  }
+
+  .lx-grid-modal.receded {
+    transform: scale(0.965);
+    pointer-events: none;
+  }
+
+  .lx-detail-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 6;
+    background: rgba(4, 9, 24, 0.56);
+    will-change: opacity;
+  }
+
+  .lx-detail-modal {
+    z-index: 12;
+    height: auto;
   }
 
   :global(:root[data-theme='dark']) .lx-modal {
@@ -655,14 +762,29 @@
     --sym-ink: #f1f5ff;
   }
 
-  @keyframes lxIn {
+  @keyframes axisGlideIn {
     from {
       opacity: 0;
-      transform: scale(0.94) translateY(14px);
+      transform: translate3d(14px, 0, 0);
     }
     to {
       opacity: 1;
-      transform: scale(1) translateY(0);
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes heroBadgeSpring {
+    0% {
+      opacity: 0;
+      transform: scale(0.76) rotate(-6deg);
+    }
+    72% {
+      opacity: 1;
+      transform: scale(1.05) rotate(1deg);
+    }
+    100% {
+      opacity: 1;
+      transform: scale(1) rotate(0deg);
     }
   }
 
@@ -790,6 +912,12 @@
     box-shadow: 0 6px 18px color-mix(in srgb, var(--tile-hex) 16%, rgba(8, 16, 40, 0.14));
   }
 
+  .line-tile:active {
+    transform: scale(0.965);
+    border-radius: 14px;
+    transition-duration: 90ms;
+  }
+
   :global(:root[data-theme='dark']) .line-tile:hover {
     background: color-mix(in srgb, var(--tile-hex) 18%, var(--md-surface-highest));
     border-color: color-mix(in srgb, var(--tile-hex) 56%, var(--md-outline-variant));
@@ -798,6 +926,12 @@
 
   .line-tile:hover .tile-badge-wrap {
     transform: scale(1.07);
+  }
+
+  .hero-badge-pop {
+    display: inline-flex;
+    flex-shrink: 0;
+    animation: heroBadgeSpring 420ms cubic-bezier(0.05, 0.7, 0.1, 1) 70ms both;
   }
 
   .tile-badge-wrap {
@@ -983,6 +1117,7 @@
       linear-gradient(to right, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
     background-size: 32px 32px;
+    animation: axisGlideIn 280ms var(--m3-easing-emphasized-decel);
   }
 
   .v-rail-sub,
@@ -1007,12 +1142,21 @@
   }
 
   .h-node {
+    position: relative;
+    z-index: 2;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 8px;
     width: 96px;
     flex-shrink: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .h-axis,
+    .hero-badge-pop {
+      animation: none !important;
+    }
   }
 
   .cum-min {
@@ -1065,6 +1209,7 @@
   /* Seamless continuous rail mathematically locked to station-hit center: cum-min (22px) + gap (8px) = 30px! */
   .h-seg {
     position: relative;
+    z-index: 1;
     width: 118px;
     height: 34px;
     margin-top: 30px;

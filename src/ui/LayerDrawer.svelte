@@ -3,6 +3,7 @@
   import Icon from './Icon.svelte';
   import { buildM3StyleVars } from './theme/m3Dynamic';
   import { pwaInstall } from '../core/pwaInstall.svelte';
+  import { m3EmphasizedAccel, m3Sheet } from './transitions';
 
   const m3Style = $derived(buildM3StyleVars('#0B173B', appState.darkMode));
 
@@ -41,7 +42,13 @@
 </script>
 
 {#if appState.showLayerDrawer}
-  <aside class="layer-drawer" style={m3Style} aria-label="图层与显示设置">
+  <aside
+    class="layer-drawer"
+    style={m3Style}
+    aria-label="图层与显示设置"
+    in:m3Sheet={{ duration: 260, y: 16, startScale: 0.94 }}
+    out:m3Sheet={{ duration: 170, y: 10, startScale: 0.96, easing: m3EmphasizedAccel }}
+  >
     <div class="drawer-head">
       <div class="head-title">
         <Icon name="layers" size={19} />
@@ -153,7 +160,7 @@
     color: var(--md-on-surface);
     box-shadow: 0 18px 44px rgba(6, 12, 34, 0.26);
     border: 1px solid var(--md-outline-variant);
-    animation: m3PopUp 260ms var(--m3-easing-emphasized-decel);
+    will-change: transform, opacity;
   }
 
   @keyframes m3PopUp {
