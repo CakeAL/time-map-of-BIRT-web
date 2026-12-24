@@ -2,8 +2,42 @@
   import { appState } from '../core/layerStore.svelte';
   import Icon from './Icon.svelte';
   import { buildM3StyleVars } from './theme/m3Dynamic';
+  import { pwaInstall } from '../core/pwaInstall.svelte';
 
   const m3Style = $derived(buildM3StyleVars('#0B173B', appState.darkMode));
+
+  let showInstallSteps = $state(false);
+
+  const installSteps: Record<typeof pwaInstall.platform, string[]> = {
+    ios: [
+      '在 Safari（或 iOS 版 Chrome / Edge）中点击「分享」按钮',
+      '向下滑动，选择「添加到主屏幕」',
+      '点击右上角「添加」，主屏幕即出现应用图标',
+    ],
+    'mac-safari': [
+      '在菜单栏选择「文件」→「添加到程序坞…」（macOS 14 及以上）',
+      '或点击工具栏「分享」按钮 →「添加到程序坞」',
+      '确认名称后点击「添加」，即可在程序坞 / 启动台中打开',
+    ],
+    chromium: [
+      '点击地址栏右侧的「安装」图标（显示器 + 箭头）',
+      '或打开浏览器菜单 →「投放、保存和分享」→「安装页面为应用」（Edge：「应用」→「将此站点作为应用安装」）',
+      '安卓：菜单 ⋮ →「添加到主屏幕」/「安装应用」',
+    ],
+    firefox: [
+      '安卓版 Firefox：菜单 ⋮ →「添加到主屏幕」',
+      '桌面版 Firefox 暂不支持安装网页应用，请改用 Chrome、Edge 或 Safari 打开本页',
+    ],
+    other: [
+      '打开浏览器菜单，选择「添加到主屏幕」或「安装应用」',
+      '如未找到该选项，请改用 Chrome、Edge 或 Safari 打开本页',
+    ],
+  };
+
+  async function handleInstall() {
+    const result = await pwaInstall.install();
+    if (result === 'manual') showInstallSteps = !showInstallSteps;
+  }
 </script>
 
 {#if appState.showLayerDrawer}
@@ -67,6 +101,36 @@
         <span>暗黑模式</span>
       </button>
     </div>
+
+    <div class="section-label">添加到 Web 应用</div>
+    {#if pwaInstall.installed}
+      <div class="install-card installed">
+        <Icon name="check" size={20} />
+        <div class="install-text">
+          <strong>已作为应用运行</strong>
+          <span>可从主屏幕 / 桌面 / 程序坞直接打开</span>
+        </div>
+      </div>
+    {:else}
+      <div class="install-card">
+        <img class="install-logo" src="./icons/icon-192.png" alt="" width="40" height="40" />
+        <div class="install-text">
+          <strong>安装到设备</strong>
+          <span>保存到安卓 / iOS 主屏幕或 Mac / Windows 桌面，全屏快速打开</span>
+        </div>
+      </div>
+      <button class="install-btn" onclick={handleInstall} aria-expanded={showInstallSteps}>
+        <Icon name={pwaInstall.platform === 'ios' || pwaInstall.platform === 'mac-safari' ? 'ios_share' : 'install'} size={18} />
+        <span>{pwaInstall.canPrompt ? '安装应用' : '添加到 Web 应用'}</span>
+      </button>
+      {#if showInstallSteps}
+        <ol class="install-steps">
+          {#each installSteps[pwaInstall.platform] as step}
+            <li>{step}</li>
+          {/each}
+        </ol>
+      {/if}
+    {/if}
   </aside>
 {/if}
 
@@ -264,6 +328,85 @@
     background: var(--md-primary-container);
     color: var(--md-on-primary-container);
     border-color: var(--md-primary);
+  }
+
+  .install-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    border-radius: 18px;
+    background: var(--md-surface-low);
+  }
+
+  .install-card.installed {
+    color: var(--md-primary);
+  }
+
+  .install-logo {
+    flex-shrink: 0;
+    border-radius: 12px;
+  }
+
+  .install-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .install-text strong {
+    font-size: 13px;
+    color: var(--md-on-surface);
+  }
+
+  .install-text span {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--md-on-surface-variant);
+  }
+
+  .install-btn {
+    width: 100%;
+    min-height: 48px;
+    margin-top: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--md-primary);
+    color: var(--md-on-primary);
+    font-size: 13.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition:
+      transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      box-shadow 220ms var(--m3-easing-standard);
+  }
+
+  .install-btn:hover {
+    box-shadow: 0 4px 14px rgba(6, 12, 34, 0.22);
+  }
+
+  .install-btn:active {
+    transform: scale(0.97);
+  }
+
+  .install-steps {
+    margin: 10px 0 0;
+    padding: 10px 12px 10px 30px;
+    border-radius: 16px;
+    background: var(--md-surface-low);
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--md-on-surface);
+    animation: m3PopUp 240ms var(--m3-easing-emphasized-decel);
+  }
+
+  .install-steps li + li {
+    margin-top: 4px;
   }
 
   @media (max-width: 767px) {

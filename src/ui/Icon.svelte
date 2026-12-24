@@ -18,7 +18,10 @@
     | 'walk'
     | 'arrow_right'
     | 'timer'
-    | 'lines';
+    | 'lines'
+    | 'install'
+    | 'ios_share'
+    | 'check';
 
   interface Props {
     name: IconName;
@@ -74,6 +77,12 @@
     <path d="M10 17l5-5-5-5v10z" />
   {:else if name === 'lines'}
     <path d="M4 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm5 1h11v2H9V7zm-5 5a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm5 1h11v2H9v-2zm-5 5a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm5 1h11v2H9v-2z" />
+  {:else if name === 'install'}
+    <path d="M18 1.01 8 1c-1.1 0-2 .9-2 2v3h2V5h10v14H8v-1H6v3c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM10 15h2V8H5v2h3.59L3 15.59 4.41 17 10 11.41V15z" />
+  {:else if name === 'ios_share'}
+    <path d="m16 5-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10c0-1.11.89-2 2-2h3v2H6v11h12V10h-3V8h3a2 2 0 0 1 2 2z" />
+  {:else if name === 'check'}
+    <path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z" />
   {/if}
 </svg>
 

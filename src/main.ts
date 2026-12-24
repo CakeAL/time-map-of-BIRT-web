@@ -1,6 +1,9 @@
 import './app.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
+import { pwaInstall } from './core/pwaInstall.svelte';
+
+pwaInstall.init();
 
 // Resolve seamless .ai lattice URLs against document.baseURI so Safari/Chrome never mis-resolve
 // relative url() inside bundled dist/assets/index-*.css as /assets/assets/... (404)!
