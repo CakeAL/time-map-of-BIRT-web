@@ -388,7 +388,7 @@
               </div>
             {/if}
             {#if activeLine.code === 'M34'}
-              <span class="dir-flip-btn static-loop">↻ 单向环线 · 经3T→2T</span>
+              <span class="dir-flip-btn static-loop">↻ 单向环线 · 经T3→T2</span>
             {:else}
               <button class="dir-flip-btn" onclick={() => (reversed = !reversed)}>
                 <Icon name="swap" size={16} />

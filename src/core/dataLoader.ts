@@ -7,7 +7,7 @@ import type {
   TimetableDataset,
 } from './types';
 
-const DATA_CACHE_VERSION = 'v2.4.2612.9';
+const DATA_CACHE_VERSION = 'v2.4.2612.10';
 const IDB_NAME = `birt-time-map-cache-${DATA_CACHE_VERSION}`;
 const IDB_STORE = 'blobs';
 
@@ -19,6 +19,7 @@ if (typeof indexedDB !== 'undefined') {
     'birt-time-map-cache-v2.4.2612.6',
     'birt-time-map-cache-v2.4.2612.7',
     'birt-time-map-cache-v2.4.2612.8',
+    'birt-time-map-cache-v2.4.2612.9',
   ]) {
     try {
       indexedDB.deleteDatabase(oldName);
