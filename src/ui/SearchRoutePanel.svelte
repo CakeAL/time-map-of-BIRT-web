@@ -170,10 +170,12 @@
         i++;
       } else {
         const lineCode = seg.lineCode;
+        const tripIndex = seg.tripIndex;
         while (
           i < plan.segments.length &&
           plan.segments[i].kind === 'ride' &&
-          plan.segments[i].lineCode === lineCode
+          (plan.segments[i].lineCode === lineCode ||
+            (tripIndex !== undefined && plan.segments[i].tripIndex === tripIndex))
         ) {
           i++;
         }
@@ -617,7 +619,7 @@
                               </span>
                             {/if}
                           </div>
-                          <span class="ai-seg-hint tabular-nums">{step.intervalMin} 分钟</span>
+                          <span class="ai-seg-hint tabular-nums">{step.intervalMin} 分钟{#if step.skippedCount && step.skippedCount > 0} · 越行 {step.skippedCount} 站{/if}</span>
                         </div>
                       {/if}
                       <button

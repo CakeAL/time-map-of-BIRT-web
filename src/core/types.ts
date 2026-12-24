@@ -191,6 +191,8 @@ export interface RouteLegStopStep {
   /** Minutes for the interval leading into this station (0 for boarding station) */
   intervalMin: number;
   arrivalSec?: number;
+  /** Number of intermediate stations passed non-stop by an express train before reaching this station */
+  skippedCount?: number;
 }
 
 export type LegServiceStatus = 'ended' | 'not_started' | 'gap' | 'no_timetable';

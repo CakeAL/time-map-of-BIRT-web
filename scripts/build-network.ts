@@ -844,8 +844,13 @@ function main() {
           fromLine.startsWith('SR_') ||
           toLine.startsWith('SR_');
         const distM = r.distance ?? Math.round(r.minutes * 45);
-        const isLongPair = isOutOfStation || r.minutes >= 4 || distM >= 180;
-        // Align long/out-of-station transfers to the EXACT BJMINI.ai OCG 101 scalloped badge minutes (e.g. 平安里 10', 荣昌东街 10', 草桥 10', 大屯路东 10')!
+        // At 金安桥, elevated S1 (M26) transfers to BOTH underground M6 and M11 are 10-min long transfers per BJMINI.ai
+        const isLongPair =
+          isOutOfStation ||
+          r.minutes >= 4 ||
+          distM >= 180 ||
+          (stName === '金安桥' && (fromLine === 'M26' || toLine === 'M26'));
+        // Align long/out-of-station transfers to the EXACT BJMINI.ai OCG 101 scalloped badge minutes (e.g. 平安里 10', 荣昌东街 10', 草桥 10', 大屯路东 10', 金安桥 10')!
         const finalMin = isLongPair && hubBadge !== undefined ? hubBadge.minutes : r.minutes;
         const walkSec = Math.round(finalMin * 60);
         const isLong = isLongPair || finalMin >= 5;

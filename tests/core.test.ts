@@ -481,5 +481,95 @@ describe('Beijing Rail Time Map core invariants', () => {
     expect(f9Direct).toBeDefined();
     expect(f9Direct!.transferCount).toBe(0);
     expect(f9Direct!.legs[0].waitSec).toBeLessThanOrEqual(120);
+
+    // Regression Bug 1 & 2: 金安桥 S1(M26)<->M6 and S1(M26)<->M11 are both 10-min long transfers,
+    // and routes never take an extra M6 hop or cyclic U-turn through 金安桥
+    const jinanqiao = net.stations.find((s) => s.name === '金安桥')!;
+    const qiaohuying = net.stations.find((s) => s.name === '桥户营')!;
+    const gucheng = net.stations.find((s) => s.name === '古城')!;
+    const beixinan = net.stations.find((s) => s.name === '北辛安')!;
+    const pingguoyuan = net.stations.find((s) => s.name === '苹果园')!;
+    const jaqS1M6 = net.transfers.find(
+      (t) => t.stationId === jinanqiao.id && t.fromLine === 'M26' && t.toLine === 'M6',
+    );
+    const jaqS1M11 = net.transfers.find(
+      (t) => t.stationId === jinanqiao.id && t.fromLine === 'M26' && t.toLine === 'M11',
+    );
+    expect(jaqS1M6?.walkSec).toBe(600);
+    expect(jaqS1M11?.walkSec).toBe(600);
+
+    const qhyToGc = planner.planRoutes(qiaohuying.id, gucheng.id, weekdayTt, 23 * 3600 + 8 * 60);
+    expect(qhyToGc[0].transferCount).toBe(1);
+    expect(qhyToGc[0].totalDurationSec).toBe(21 * 60);
+    expect(qhyToGc[0].legs.map((l) => l.lineCode)).toEqual(['M26', 'M1']);
+    expect(qhyToGc[0].legs[0].toStationId).toBe(pingguoyuan.id);
+
+    const qhyToBxa = planner.planRoutes(qiaohuying.id, beixinan.id, weekdayTt, 23 * 3600 + 8 * 60);
+    expect(qhyToBxa[0].transferCount).toBe(1);
+    expect(qhyToBxa[0].totalDurationSec).toBe(16 * 60);
+    expect(qhyToBxa[0].legs.map((l) => l.lineCode)).toEqual(['M26', 'M11']);
+    expect(qhyToBxa.every((p) => !p.legs.some((l) => l.lineCode === 'M6'))).toBe(true);
+
+    // Regression Bug 3: multi-leg 房-9跨线车 seamless merge (阎村东 -> 湾子 @ 07:15:09, plus reverse @ 18:00)
+    const yancundong = net.stations.find((s) => s.name === '阎村东')!;
+    const wanzi = net.stations.find((s) => s.name === '湾子')!;
+    const ycdToWz = planner.planRoutes(yancundong.id, wanzi.id, weekdayTt, 7 * 3600 + 15 * 60 + 9);
+    expect(ycdToWz[0].transferCount).toBe(1);
+    expect(ycdToWz[0].legs.length).toBe(2);
+    expect(ycdToWz[0].legs[0].isThrough).toBe(true);
+    expect(ycdToWz[0].legs[0].fromStationId).toBe(yancundong.id);
+    expect(ycdToWz[0].legs[0].toStationId).toBe(beijingWest.id);
+    expect(ycdToWz[0].legs[1].lineCode).toBe('M7');
+    expect(ycdToWz.filter((p) => p.legs[0]?.isThrough && p.legs[1]?.lineCode === 'M7').length).toBe(1);
+
+    const wzToYcd = planner.planRoutes(wanzi.id, yancundong.id, weekdayTt, 18 * 3600);
+    const wzThrough = wzToYcd.find((p) => p.legs.some((l) => l.isThrough));
+    expect(wzThrough).toBeDefined();
+    expect(wzThrough!.transferCount).toBe(1);
+    expect(wzThrough!.legs.map((l) => l.lineCode)).toEqual(['M7', 'M9']);
+
+    // Regression Bug 4: all express trains use authentic BJMINI.ai / timetable express jump durations & collapse skipped stops
+    const qingnianlu = net.stations.find((s) => s.name === '青年路')!;
+    const haojiafu = net.stations.find((s) => s.name === '郝家府')!;
+    const hujialou = net.stations.find((s) => s.name === '呼家楼')!;
+    const dongxiayuan = net.stations.find((s) => s.name === '东夏园')!;
+    const caofang = net.stations.find((s) => s.name === '草房')!;
+    const dalianpo = net.stations.find((s) => s.name === '褡裢坡')!;
+
+    // Morning M6 express (both direct @ 07:40 and overtaking earlier local @ 07:38) -> 21 min
+    for (const clock of [7 * 3600 + 40 * 60, 7 * 3600 + 38 * 60]) {
+      const m6Exp = planner.planRoutes(qingnianlu.id, haojiafu.id, weekdayTt, clock);
+      expect(m6Exp[0].totalDurationSec).toBe(21 * 60);
+      expect(m6Exp[0].segments.reduce((a, s) => a + s.durationSec, 0)).toBe(21 * 60);
+      expect(m6Exp[0].legs[0].isExpress).toBe(true);
+      expect(m6Exp[0].legs[0].stopCount).toBe(1);
+      expect(m6Exp[0].legs[0].stops[1].skippedCount).toBe(9);
+    }
+
+    // Evening M6 westbound express -> 21 min
+    const m6EveExp = planner.planRoutes(haojiafu.id, qingnianlu.id, weekdayTt, 17 * 3600 + 50 * 60);
+    expect(m6EveExp[0].totalDurationSec).toBe(21 * 60);
+    expect(m6EveExp[0].legs[0].isExpress).toBe(true);
+    expect(m6EveExp[0].legs[0].stops[1].skippedCount).toBe(9);
+
+    // Midday M6 特别快速 (呼家楼 -> 东夏园 @ 13:00) -> 28 min per BJMINI.ai
+    const m6MidExp = planner.planRoutes(hujialou.id, dongxiayuan.id, weekdayTt, 13 * 3600);
+    expect(m6MidExp[0].totalDurationSec).toBe(28 * 60);
+    expect(m6MidExp[0].legs[0].isExpress).toBe(true);
+    expect(m6MidExp[0].legs[0].stopCount).toBe(1);
+    expect(m6MidExp[0].legs[0].stops[1].skippedCount).toBe(13);
+
+    // Morning M6 westbound commuter express (草房 -> 褡裢坡 @ 07:40) -> 5 min (vs 7 min local)
+    const m6CommExp = planner.planRoutes(caofang.id, dalianpo.id, weekdayTt, 7 * 3600 + 40 * 60);
+    expect(m6CommExp[0].totalDurationSec).toBe(5 * 60);
+    expect(m6CommExp[0].legs[0].isExpress).toBe(true);
+
+    // Suburban SR_S2 express S202 (延庆站 -> 南口站 skipping 八达岭站) -> 56 min (vs 60 min local)
+    const yanqing = net.stations.find((s) => s.name === '延庆站' && s.lines.includes('SR_S2'))!;
+    const nankou = net.stations.find((s) => s.name === '南口站' && s.lines.includes('SR_S2'))!;
+    const s2Exp = planner.planRoutes(yanqing.id, nankou.id, weekdayTt, 6 * 3600 + 43 * 60);
+    expect(s2Exp[0].totalDurationSec).toBe(56 * 60);
+    expect(s2Exp[0].legs[0].isExpress).toBe(true);
+    expect(s2Exp[0].legs[0].trainNo).toBe('S202');
   });
 });
