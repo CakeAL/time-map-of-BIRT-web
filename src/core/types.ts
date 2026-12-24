@@ -55,6 +55,8 @@ export interface TrackEdge {
   nominalDurationSec: number;
   displayMin: number;
   style: LineStyleKind;
+  /** Directed-only edge (e.g. Capital Airport Express one-way loop: 三元桥→T3→T2→三元桥) */
+  oneWay?: boolean;
   /** Exact OCG 101 interval time shield center in BJMINI.ai world coordinates */
   badgeX?: number;
   badgeY?: number;
@@ -207,6 +209,8 @@ export interface RouteLegSummary {
   arriveSec?: number;
   isShortTurn?: boolean;
   isExpress?: boolean;
+  isThrough?: boolean;
+  planName?: string;
   trainNo?: string;
   terminusStationId?: number;
   serviceStatus?: LegServiceStatus;

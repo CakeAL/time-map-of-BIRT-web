@@ -68,7 +68,11 @@ export function calculateRouteFare(
     flushIntegrated();
 
     if (leg.lineCode === 'M34') {
-      fareParts.push({ label: '首都机场线', yuan: 25, separate: true });
+      // Consecutive M34 legs (e.g. T2→三元桥→T3 direction reversal on the same ticket) charge ¥25 once
+      const prev = fareParts[fareParts.length - 1];
+      if (!prev || prev.label !== '首都机场线') {
+        fareParts.push({ label: '首都机场线', yuan: 25, separate: true });
+      }
     } else if (leg.lineCode === 'M35') {
       const fromName = net.stations[leg.fromStationId]?.name ?? '';
       const toName = net.stations[leg.toStationId]?.name ?? '';

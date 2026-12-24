@@ -170,6 +170,29 @@ describe('Beijing Rail Time Map core invariants', () => {
     expect(detail?.isPassingSkipped).toBe(true);
     expect(detail?.passingStationId).toBe(firstSkipId);
     expect(expPat.skipStationIds).not.toContain(detail?.nextStoppingStationId);
+
+    // Express pass-through must NEVER stop or decelerate to zero at ANY skipped station (single or multi-skip)
+    const s202 = weekdayTt.patterns.find((p) => p.trainNo === 'S202')!;
+    const s202TripIdx = Array.from({ length: weekdayTt.tripCount }, (_, i) => i).find(
+      (i) => weekdayTt.tripPatternId[i] === s202.id,
+    )!;
+    const bdlId = s202.skipStationIds![0];
+    const bdlIdx = s202.stationIds.indexOf(bdlId);
+    const bdlSec =
+      weekdayTt.tripStartSec[s202TripIdx] +
+      weekdayTt.stopRelSec[weekdayTt.tripStopOffset[s202TripIdx] + bdlIdx];
+    const beforeBdl = sim.getTripDetail(weekdayTt, s202TripIdx, bdlSec - 5)!;
+    const afterBdl = sim.getTripDetail(weekdayTt, s202TripIdx, bdlSec + 5)!;
+    expect(beforeBdl.isStopped).toBe(false);
+    expect(afterBdl.isStopped).toBe(false);
+    expect(Math.hypot(afterBdl.x - beforeBdl.x, afterBdl.y - beforeBdl.y)).toBeGreaterThan(0.35);
+
+    // Also verify exact non-stop speed through M6 first skipped station (stop -> skip -> skip)
+    const m6Before = sim.getTripDetail(weekdayTt, l6Exp!.tripIndex, passSec + 10)!;
+    const m6After = sim.getTripDetail(weekdayTt, l6Exp!.tripIndex, passSec + 20)!;
+    expect(m6Before.isStopped).toBe(false);
+    expect(m6After.isStopped).toBe(false);
+    expect(Math.hypot(m6After.x - m6Before.x, m6After.y - m6Before.y)).toBeGreaterThan(1.5);
   });
 
   it('aligns Tongzhou Beiguan, straight Caoqiao M19 track, S2 without Huangtudian, and 12306 suburban train numbers', () => {
@@ -416,5 +439,47 @@ describe('Beijing Rail Time Map core invariants', () => {
     expect(
       latePlans[0].legs.every((l) => l.departSec !== undefined || l.serviceStatus !== undefined),
     ).toBe(true);
+
+    // Regression: M34 Capital Airport Express one-way balloon loop (北新桥⇄东直门⇄三元桥→3T→2T→三元桥)
+    const m34Edges = net.edges.filter((e) => e.lineCode === 'M34');
+    expect(m34Edges.length).toBe(5);
+    expect(m34Edges.filter((e) => e.oneWay).length).toBe(3);
+
+    const bxq = net.stations.find((s) => s.name === '北新桥')!;
+    const t2 = net.stations.find((s) => s.name === '2号航站楼')!;
+    const syq = net.stations.find((s) => s.name === '三元桥')!;
+    // 2T -> 3T CANNOT be direct; must go 2T -> 三元桥 -> (transfer) -> 三元桥 -> 3T, still ¥25!
+    const t2ToT3 = planner.planRoutes(t2.id, t3.id, weekdayTt, 7 * 3600 + 21 * 60);
+    expect(t2ToT3[0].legs.length).toBe(2);
+    expect(t2ToT3[0].legs[0].fromStationId).toBe(t2.id);
+    expect(t2ToT3[0].legs[0].toStationId).toBe(syq.id);
+    expect(t2ToT3[0].legs[1].fromStationId).toBe(syq.id);
+    expect(t2ToT3[0].legs[1].toStationId).toBe(t3.id);
+    expect(t2ToT3[0].legs[1].departSec!).toBeGreaterThanOrEqual(t2ToT3[0].legs[0].arriveSec!);
+    expect(t2ToT3[0].transferCount).toBe(1);
+    expect(t2ToT3[0].fareYuan).toBe(25);
+    expect(t2ToT3.every((p) => p.transferCount >= 1)).toBe(true);
+
+    // 北新桥 -> 2T goes via 东直门 -> 三元桥 -> 3T -> 2T (4 stops, 0 transfers)
+    const bxqToT2 = planner.planRoutes(bxq.id, t2.id, weekdayTt, 7 * 3600 + 21 * 60);
+    expect(bxqToT2[0].transferCount).toBe(0);
+    expect(bxqToT2[0].legs[0].stopCount).toBe(4);
+    expect(bxqToT2[0].legs[0].stops[3].stationId).toBe(t3.id);
+
+    // Every consecutive segment in M34 timetable pattern maps to a real curved edge in byPairKey
+    const m34Pat = weekdayTt.patterns.find((p) => p.lineCode === 'M34')!;
+    expect(m34Pat.stationIds.length).toBe(8);
+    for (let i = 0; i < m34Pat.stationIds.length - 1; i++) {
+      expect(byPairKey.has(`M34|${m34Pat.stationIds[i]}|${m34Pat.stationIds[i + 1]}`)).toBe(true);
+    }
+
+    // Regression: morning 房-9跨线车 direct 0-transfer plan for 苏庄 -> 国家图书馆 at 07:21 weekday
+    const suzhuang = net.stations.find((s) => s.name === '苏庄')!;
+    const natLib = net.stations.find((s) => s.name === '国家图书馆')!;
+    const f9Plans = planner.planRoutes(suzhuang.id, natLib.id, weekdayTt, 7 * 3600 + 21 * 60);
+    const f9Direct = f9Plans.find((p) => p.legs.some((l) => l.isThrough));
+    expect(f9Direct).toBeDefined();
+    expect(f9Direct!.transferCount).toBe(0);
+    expect(f9Direct!.legs[0].waitSec).toBeLessThanOrEqual(120);
   });
 });

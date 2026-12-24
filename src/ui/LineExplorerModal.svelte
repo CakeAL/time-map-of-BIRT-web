@@ -76,6 +76,49 @@
       return { nodes: [] as SchematicNode[], totalMin: 0, totalDistM: 0, hasBranch: false, loopCloseMin: 0 };
     }
 
+    // Special exact one-way balloon loop order for Capital Airport Express (M34):
+    // 北新桥 → 东直门 → 三元桥 → 3号航站楼 → 2号航站楼 → 三元桥 → 东直门 → 北新桥
+    if (activeLine.code === 'M34') {
+      const seqNames = ['北新桥', '东直门', '三元桥', '3号航站楼', '2号航站楼', '三元桥', '东直门', '北新桥'];
+      const stByName = new Map<string, StationInfo>();
+      for (const s of net.stations) {
+        if (s.lines.includes('M34')) stByName.set(s.name, s);
+      }
+      const seqIds = seqNames.map((n) => stByName.get(n)?.id).filter((id): id is number => id !== undefined);
+      const nodes: SchematicNode[] = [];
+      let cumMin = 0;
+      let cumDistM = 0;
+      for (let i = 0; i < seqIds.length; i++) {
+        const st = net.stations[seqIds[i]];
+        if (!st) continue;
+        let segMin = 0;
+        let segDist = 0;
+        if (i > 0) {
+          const prevId = seqIds[i - 1];
+          const edge =
+            lineEdges.find((e) => e.fromStationId === prevId && e.toStationId === st.id) ??
+            lineEdges.find((e) => !e.oneWay && e.fromStationId === st.id && e.toStationId === prevId);
+          segMin = edge ? edge.displayMin || Math.max(1, Math.round(edge.nominalDurationSec / 60)) : 5;
+          segDist = edge?.distanceMeters ?? 0;
+        }
+        cumMin += segMin;
+        cumDistM += segDist;
+        const otherLines = st.lines
+          .filter((lc) => lc !== activeLine.code)
+          .map((lc) => lineMap.get(lc))
+          .filter((l): l is LineInfo => Boolean(l));
+        nodes.push({
+          station: st,
+          intervalMinFromPrev: segMin,
+          distFromPrevM: segDist,
+          cumMin,
+          cumDistM,
+          otherLines,
+        });
+      }
+      return { nodes, totalMin: cumMin, totalDistM: cumDistM, hasBranch: false, loopCloseMin: 0 };
+    }
+
     // Detect branch (e.g. SR_S6 通密线 splits at 怀柔站 into 怀柔北支线 and 密云北主线)
     const outMap = new Map<number, TrackEdge[]>();
     for (const e of lineEdges) {
@@ -344,12 +387,16 @@
                 >{activeLine.code === 'SR_S2' ? '康庄·沙城（周五-周一）' : '怀柔北支线'}</button>
               </div>
             {/if}
-            <button class="dir-flip-btn" onclick={() => (reversed = !reversed)}>
-              <Icon name="swap" size={16} />
-              <span>
-                {lineSchematic.nodes[0]?.station.name ?? ''} → {lineSchematic.nodes[lineSchematic.nodes.length - 1]?.station.name ?? ''}
-              </span>
-            </button>
+            {#if activeLine.code === 'M34'}
+              <span class="dir-flip-btn static-loop">↻ 单向环线 · 经3T→2T</span>
+            {:else}
+              <button class="dir-flip-btn" onclick={() => (reversed = !reversed)}>
+                <Icon name="swap" size={16} />
+                <span>
+                  {lineSchematic.nodes[0]?.station.name ?? ''} → {lineSchematic.nodes[lineSchematic.nodes.length - 1]?.station.name ?? ''}
+                </span>
+              </button>
+            {/if}
             <div class="axis-scroll-btns">
               <button class="hero-scroll-btn" onclick={() => scrollAxis(-380)} aria-label="向左滚动">◀</button>
               <button class="hero-scroll-btn" onclick={() => scrollAxis(380)} aria-label="向右滚动">▶</button>
@@ -367,7 +414,7 @@
             bind:this={axisEl}
             onwheel={onAxisWheel}
           >
-            {#each lineSchematic.nodes as node, idx (node.station.id)}
+            {#each lineSchematic.nodes as node, idx (idx)}
               {#if idx > 0}
                 <div class="h-seg">
                   {#if activeLine.style === 'suburban_double'}
@@ -760,6 +807,10 @@
     font-weight: 700;
     cursor: pointer;
     white-space: nowrap;
+  }
+
+  .dir-flip-btn.static-loop {
+    cursor: default;
   }
 
   .hero-line-badge {

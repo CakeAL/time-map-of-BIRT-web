@@ -385,24 +385,34 @@
   {/if}
 
   {#if appState.routes.length > 0}
-    <div class="route-tabs">
+    <div
+      class={['route-tabs', { 'is-scroll': appState.routes.length > 3 }]}
+      style:--tab-cnt={Math.min(3, appState.routes.length)}
+    >
       {#each appState.routes as plan, idx (plan.id)}
         <button
           class={['plan-tab', { active: appState.activeRouteIndex === idx }]}
           onclick={() => onSelectRoute(idx)}
         >
           <div class="plan-top-row">
-            <span class="plan-tag">{plan.tag}</span>
-            <span class="fare-pill tabular-nums">{plan.fareYuan === 0 ? '步行 ¥0' : `¥${plan.fareYuan}`}</span>
+            <span class={['plan-tag', { through: plan.legs.some((l) => l.isThrough) }]}>{plan.tag}</span>
+            <span class="fare-pill tabular-nums">{plan.fareYuan === 0 ? '¥0' : `¥${plan.fareYuan}`}</span>
           </div>
-          <strong class="tabular-nums">{formatDurationMin(plan.totalDurationSec)}</strong>
+          <strong class="plan-dur tabular-nums">{formatDurationMin(plan.totalDurationSec)}</strong>
           <span class="plan-meta tabular-nums">
             {#if plan.isWalkOnly}
-              直接步行 · {plan.totalDistanceMeters} m
+              步行 {plan.totalDistanceMeters}m
             {:else}
-              {formatDistanceKm(plan.totalDistanceMeters)} · {plan.transferCount === 0 ? '直达' : `${plan.transferCount}换乘`}{#if plan.totalWaitSec >= 60} · 另候车 {Math.round(plan.totalWaitSec / 60)} 分{/if}{#if plan.legs.some((l) => l.serviceStatus === 'ended')} · <span class="meta-ended">{plan.legs.every((l) => l.serviceStatus === 'ended') ? '已结束营运' : '含已停运段'}</span>{:else if plan.legs.some((l) => l.serviceStatus === 'not_started')} · <span class="meta-not-started">未到首班</span>{/if}
+              {formatDistanceKm(plan.totalDistanceMeters)} · {plan.transferCount === 0 ? '直达' : `${plan.transferCount}换`}
             {/if}
           </span>
+          {#if plan.legs.some((l) => l.serviceStatus === 'ended')}
+            <span class="plan-sub meta-ended">{plan.legs.every((l) => l.serviceStatus === 'ended') ? '已结束营运' : '含已停运段'}</span>
+          {:else if plan.legs.some((l) => l.serviceStatus === 'not_started')}
+            <span class="plan-sub meta-not-started">未到首班</span>
+          {:else if !plan.isWalkOnly && plan.totalWaitSec >= 60}
+            <span class="plan-sub tabular-nums">候车 {Math.round(plan.totalWaitSec / 60)} 分</span>
+          {/if}
         </button>
       {/each}
     </div>
@@ -481,6 +491,9 @@
                   >{item.lineName}</span>
                   {#if item.leg.trainNo}
                     <span class="train-no-chip tabular-nums">{item.leg.trainNo}次</span>
+                  {/if}
+                  {#if item.leg.isThrough}
+                    <span class="through-chip">{item.leg.planName || '房-9跨线车'}</span>
                   {/if}
                   {#if item.leg.direction}
                     <span class="leg-dir">{item.leg.direction}</span>
@@ -905,31 +918,43 @@
   }
 
   .route-tabs {
-    display: flex;
-    gap: 8px;
-    overflow-x: auto;
-    overflow-y: visible;
-    overscroll-behavior-x: contain;
-    touch-action: pan-x;
-    -webkit-overflow-scrolling: touch;
-    padding-bottom: 2px;
+    display: grid;
+    grid-template-columns: repeat(var(--tab-cnt, 3), minmax(0, 1fr));
+    gap: 6px;
     flex-shrink: 0;
   }
 
+  .route-tabs.is-scroll {
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+  }
+
   .plan-tab {
-    flex: 1;
-    min-width: 104px;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
-    padding: 10px 12px;
-    border-radius: 18px;
+    padding: 8px 9px;
+    border-radius: 16px;
     border: 1.5px solid var(--md-outline-variant);
     background: var(--md-surface-low);
     color: var(--md-on-surface);
+    text-align: left;
     cursor: pointer;
     transition: all 200ms var(--m3-easing-standard);
+  }
+
+  .route-tabs.is-scroll .plan-tab {
+    flex: 0 0 104px;
+    scroll-snap-align: start;
   }
 
   .plan-tab.active {
@@ -943,16 +968,19 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 4px;
+    min-width: 0;
   }
 
   .fare-pill {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 800;
-    padding: 1px 7px;
+    padding: 1px 6px;
     border-radius: 999px;
     background: rgba(15, 23, 42, 0.09);
     color: var(--md-on-surface);
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .plan-tab.active .fare-pill {
@@ -1069,19 +1097,48 @@
     font-size: 10.5px;
     font-weight: 700;
     color: var(--md-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .plan-tag.through {
+    color: #9333ea;
+  }
+
+  :global(:root[data-theme='dark']) .plan-tag.through {
+    color: #d8b4fe;
   }
 
   .plan-tab.active .plan-tag {
     color: var(--md-on-primary-container);
   }
 
-  .plan-tab strong {
-    font-size: 15px;
+  .plan-dur {
+    font-size: 14.5px;
+    line-height: 1.15;
+    white-space: nowrap;
   }
 
   .plan-meta {
-    font-size: 10.5px;
+    font-size: 10px;
+    opacity: 0.8;
+    white-space: nowrap;
+  }
+
+  .plan-sub {
+    font-size: 9.5px;
     opacity: 0.78;
+    white-space: nowrap;
+  }
+
+  .through-chip {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #9333ea;
+    color: #ffffff;
   }
 
   .route-detail {

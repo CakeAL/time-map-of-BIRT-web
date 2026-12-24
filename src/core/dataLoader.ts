@@ -134,10 +134,12 @@ export function buildEdgeRuntimeGeoms(net: NetworkData): {
       geom,
       reversed: false,
     });
-    byPairKey.set(`${edge.lineCode}|${edge.toStationId}|${edge.fromStationId}`, {
-      geom,
-      reversed: true,
-    });
+    if (!edge.oneWay) {
+      byPairKey.set(`${edge.lineCode}|${edge.toStationId}|${edge.fromStationId}`, {
+        geom,
+        reversed: true,
+      });
+    }
   }
 
   return { geoms, byPairKey };
@@ -254,7 +256,7 @@ export function decodeTimetableBinary(
         const s = packed & 0xff;
         const pat = patterns[pid];
         const stLen = pat.stationIds.length;
-        const splitIdx = pat.isThrough && pat.throughSplitIdx !== undefined ? pat.throughSplitIdx : -1;
+        const splitIdx = pat.throughSplitIdx !== undefined ? pat.throughSplitIdx : -1;
         const useThrough = splitIdx >= 0 && s >= splitIdx && Boolean(pat.throughLineCode);
         const idxLineCode = useThrough ? pat.throughLineCode! : pat.lineCode;
         const idxDir = useThrough && pat.throughDirection ? pat.throughDirection : pat.direction;
@@ -277,7 +279,7 @@ export function decodeTimetableBinary(
         const isShortTurn = hitsLoopCutoff ? true : pat.isShortTurn;
         const isLoop = hitsLoopCutoff ? false : pat.isLoop;
         const terminusStationId = hitsLoopCutoff ? pat.loopNextTerminusId! : pat.terminusStationId;
-        const isTerminusOnly = patIsLoopDepot[pid] === 1 && s === stLen - 1;
+        const isTerminusOnly = (patIsLoopDepot[pid] === 1 || pat.lineCode === 'M34') && s === stLen - 1;
 
         const tStart = patTripOff[pid];
         const tEnd = patTripOff[pid + 1];

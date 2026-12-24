@@ -567,6 +567,87 @@ function buildCalendarTimetable(
     const isLineLoop = Boolean(bst.loop ?? lineMeta?.isLoop);
     const loopLastSegMin = bst.loop_last_segment ?? 2;
 
+    // Special single-direction balloon loop compilation for Capital Airport Express (M34):
+    // 北新桥 → 东直门 → 三元桥 → 3号航站楼 → 2号航站楼 → 三元桥 → 东直门 → 北新桥
+    if (lineCode === 'M34') {
+      const dummyRoute = parseTrainRoute('出城', ['北新桥', '东直门', '三元桥'], '全程环线', {}, false);
+      const dummyInRoute = parseTrainRoute(
+        '进城',
+        ['3号航站楼', '2号航站楼', '三元桥', '东直门', '北新桥'],
+        '全程环线',
+        {},
+        false,
+      );
+      const outMap = resolveLineTimetables(
+        bst,
+        '出城',
+        calendar,
+        dummyRoute,
+        new Map([[dummyRoute.name, dummyRoute]]),
+      );
+      const inMap = resolveLineTimetables(
+        bst,
+        '进城',
+        calendar,
+        dummyInRoute,
+        new Map([[dummyInRoute.name, dummyInRoute]]),
+      );
+      const seqNames = ['北新桥', '东直门', '三元桥', '3号航站楼', '2号航站楼', '三元桥', '东直门', '北新桥'];
+      const stIds = seqNames.map((n) => resolveStId('M34', n)!);
+      const bxqOut = (outMap.get('北新桥') ?? []).map((s) => s.min);
+      const dzmOut = (outMap.get('东直门') ?? []).map((s) => s.min);
+      const syqOut = (outMap.get('三元桥') ?? []).map((s) => s.min);
+      const t3In = (inMap.get('3号航站楼') ?? []).map((s) => s.min);
+      const t2In = (inMap.get('2号航站楼') ?? []).map((s) => s.min);
+      const syqIn = (inMap.get('三元桥') ?? []).map((s) => s.min);
+      const dzmIn = (inMap.get('东直门') ?? []).map((s) => s.min);
+      const tripCnt = Math.min(
+        bxqOut.length,
+        dzmOut.length,
+        syqOut.length,
+        t3In.length,
+        t2In.length,
+        syqIn.length,
+        dzmIn.length,
+      );
+      const pid = getOrCreatePattern({
+        lineCode: 'M34',
+        direction: '出城（往3号/2号航站楼）',
+        throughLineCode: 'M34',
+        throughDirection: '进城（往北新桥）',
+        throughSplitIdx: 3,
+        planName: '全程环线',
+        isShortTurn: false,
+        isExpress: false,
+        isLoop: false,
+        stationIds: stIds,
+        terminusStationId: stIds[stIds.length - 1],
+      });
+      for (let i = 0; i < tripCnt; i++) {
+        const startMin = bxqOut[i];
+        const absMins = [
+          startMin,
+          dzmOut[i],
+          syqOut[i],
+          t3In[i],
+          t2In[i],
+          syqIn[i],
+          dzmIn[i],
+          dzmIn[i] + 4,
+        ];
+        const relSecs = absMins.map((m, idx) =>
+          idx === 0 ? 0 : Math.max(idx * 60, (m - startMin) * 60),
+        );
+        // Ensure strictly increasing relative stop timestamps
+        for (let k = 1; k < relSecs.length; k++) {
+          if (relSecs[k] <= relSecs[k - 1]) relSecs[k] = relSecs[k - 1] + 60;
+        }
+        trips.push({ patternId: pid, startSec: startMin * 60, relSecs });
+      }
+      console.log(`[timetable_${calendar}] Compiled ${tripCnt} exact M34 one-way balloon loop trips!`);
+      continue;
+    }
+
     for (const [dirName, dirSpec] of Object.entries(bst.train_routes ?? {})) {
       const reversed = Boolean(dirSpec.reversed);
       const orderedNames = reversed ? [...allStNames].reverse() : [...allStNames];

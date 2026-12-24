@@ -16,6 +16,7 @@ interface AdjEdge {
   durationSec: number;
   displayMin: number;
   distanceMeters: number;
+  oneWay?: boolean;
 }
 
 interface TransferAdj {
@@ -58,15 +59,18 @@ export class RoutePlanner {
         durationSec: e.nominalDurationSec,
         displayMin: this.edgeDisplayMin[e.id],
         distanceMeters: e.distanceMeters,
+        oneWay: e.oneWay,
       });
-      this.rideAdj[e.toStationId].push({
-        edgeId: e.id,
-        lineCode: e.lineCode,
-        toStationId: e.fromStationId,
-        durationSec: e.nominalDurationSec,
-        displayMin: this.edgeDisplayMin[e.id],
-        distanceMeters: e.distanceMeters,
-      });
+      if (!e.oneWay) {
+        this.rideAdj[e.toStationId].push({
+          edgeId: e.id,
+          lineCode: e.lineCode,
+          toStationId: e.fromStationId,
+          durationSec: e.nominalDurationSec,
+          displayMin: this.edgeDisplayMin[e.id],
+          distanceMeters: e.distanceMeters,
+        });
+      }
     }
 
     for (const tr of net.transfers) {
@@ -199,15 +203,43 @@ export class RoutePlanner {
 
       // 1. Ride edges from uSt
       const adj = this.rideAdj[uSt];
+      const uNormLine = uLine === 'M34_IN' ? 'M34' : uLine;
+      const uStName = this.net.stations[uSt]?.name ?? '';
       for (let i = 0; i < adj.length; i++) {
         const e = adj[i];
+        const toStName = this.net.stations[e.toStationId]?.name ?? '';
         let stepCost = e.durationSec;
         if (penalizedEdges?.has(e.edgeId)) stepCost *= 1.45;
 
+        // Track inbound M34 state (from 2号航站楼 → 三元桥 and propagating along 东直门/北新桥)
+        // so ANY reversal back onto 三元桥 → 3号航站楼 requires an explicit transfer leg!
+        const isM34InboundFromT2 =
+          e.lineCode === 'M34' && e.oneWay && uStName === '2号航站楼' && toStName === '三元桥';
+        const isM34ReversalAtSyq =
+          uLine === 'M34_IN' &&
+          e.lineCode === 'M34' &&
+          e.oneWay &&
+          uStName === '三元桥' &&
+          toStName === '3号航站楼';
+        const nextLineState =
+          e.lineCode === 'M34' && (isM34InboundFromT2 || (uLine === 'M34_IN' && !isM34ReversalAtSyq))
+            ? 'M34_IN'
+            : e.lineCode;
+
         let transferSeg: RouteSegmentDetail | null = null;
-        if (uLine !== '__START__' && uLine !== e.lineCode) {
-          const tr = this.getTransfer(uSt, uLine, e.lineCode);
-          const waitEst = e.lineCode.startsWith('SR_') ? 600 : 120;
+        if (uNormLine !== '__START__' && (uNormLine !== e.lineCode || isM34ReversalAtSyq)) {
+          const tr = isM34ReversalAtSyq
+            ? {
+                toStationId: uSt,
+                fromLine: 'M34',
+                toLine: 'M34',
+                walkSec: 120,
+                distanceM: 0,
+                isLong: false,
+                isVirtual: false,
+              }
+            : this.getTransfer(uSt, uNormLine, e.lineCode);
+          const waitEst = isM34ReversalAtSyq ? 180 : e.lineCode.startsWith('SR_') ? 600 : 120;
           const trPenalty =
             tr.walkSec * (tr.isLong ? longTransferMultiplier : 1) +
             waitEst +
@@ -215,7 +247,7 @@ export class RoutePlanner {
           stepCost += trPenalty;
           transferSeg = {
             kind: 'transfer',
-            lineCode: uLine,
+            lineCode: uNormLine,
             toLineCode: e.lineCode,
             fromStationId: uSt,
             toStationId: uSt,
@@ -224,19 +256,19 @@ export class RoutePlanner {
             distanceMeters: tr.distanceM,
             isLongTransfer: tr.isLong,
             isVirtualTransfer: tr.isVirtual,
-            isEstimatedTransfer: tr.isEstimated,
+            isEstimatedTransfer: (tr as TransferAdj).isEstimated,
           };
-        } else if (uLine === '__START__') {
+        } else if (uNormLine === '__START__') {
           // Initial platform wait estimate
           stepCost += e.lineCode.startsWith('SR_') ? 480 : 90;
         }
 
-        const vKey = `${e.toStationId}|${e.lineCode}`;
+        const vKey = `${e.toStationId}|${nextLineState}`;
         const nCost = uCost + stepCost;
         if (nCost < (dist.get(vKey) ?? Infinity)) {
           dist.set(vKey, nCost);
           if (transferSeg) {
-            const midKey = `${uSt}|XFER|${uLine}->${e.lineCode}`;
+            const midKey = `${uSt}|XFER|${uLine}->${nextLineState}`;
             prev.set(midKey, { prevKey: uKey, seg: transferSeg });
             prev.set(vKey, {
               prevKey: midKey,
@@ -539,57 +571,67 @@ export class RoutePlanner {
     const byDir = tt.stationIndex.get(boardSt)?.get(lineCode);
     if (!byDir || byDir.size === 0) return { trip: null, serviceStatus: 'no_timetable' };
 
-    const evaluateDeparture = (dep: {
-      tripIndex: number;
-      patternId: number;
-      isTerminusOnly?: boolean;
-      isShortTurn: boolean;
-      terminusStationId: number;
-    }): { departSec: number; arriveSec: number } | null => {
+    const evaluateDeparture = (
+      dep: {
+        tripIndex: number;
+        patternId: number;
+        isTerminusOnly?: boolean;
+        isShortTurn: boolean;
+        terminusStationId: number;
+      },
+      minDepartSec?: number,
+    ): { departSec: number; arriveSec: number } | null => {
       // Never board a loop-line depot-return arrival entry (clearing passengers at depot!)
       if (dep.isTerminusOnly) return null;
       const pat = tt.patterns[dep.patternId];
       const stIds = pat.stationIds;
-      const boardIdx = stIds.indexOf(boardSt);
-      if (boardIdx < 0 || boardIdx + 1 >= stIds.length) return null;
-
-      // Skip express trains that do NOT stop at alightSt!
-      if (pat.skipSet?.has(alightSt) || pat.skipStationIds?.includes(alightSt)) return null;
-
-      // Ensure the trip departs in the intended direction (guards against wrong-way short-turn
-      // trips on loop lines and wrong-way loop paths!)
-      if (!pat.isExpress && stIds[boardIdx + 1] !== nextSt) return null;
-
       const off = tt.tripStopOffset[dep.tripIndex];
       const startSec = tt.tripStartSec[dep.tripIndex];
-      const departSec = startSec + tt.stopRelSec[off + boardIdx];
-      let arriveSec = -1;
 
-      const alightIdx = stIds.indexOf(alightSt, boardIdx + 1);
-      if (alightIdx >= 0) {
-        if (pat.isExpress && alightIdx - boardIdx > legStops.length + 3) return null;
-        arriveSec = startSec + tt.stopRelSec[off + alightIdx];
-      } else if (pat.isLoop && stIds[0] === stIds[stIds.length - 1]) {
-        // Seamless loop seam wrap (e.g. M2 内环 西直门[17] -> 积水潭[0] -> 东直门[4]!):
-        // Verify next lap does not terminate early before reaching wrapIdx!
-        const wrapIdx = stIds.indexOf(alightSt);
-        if (wrapIdx < 0 || wrapIdx >= boardIdx) return null;
-        if (
-          pat.loopCutoffStopIdx !== undefined &&
-          boardIdx >= pat.loopCutoffStopIdx &&
-          pat.loopNextTerminusId !== undefined
-        ) {
-          const nextTermIdx = stIds.indexOf(pat.loopNextTerminusId);
-          if (nextTermIdx >= 0 && wrapIdx > nextTermIdx) return null;
+      // Check ALL occurrences of boardSt inside stIds (crucial for balloon loops like M34 where 三元桥/东直门/北新桥 repeat!)
+      let searchFrom = 0;
+      while (true) {
+        const boardIdx = stIds.indexOf(boardSt, searchFrom);
+        if (boardIdx < 0 || boardIdx + 1 >= stIds.length) return null;
+        searchFrom = boardIdx + 1;
+
+        // Skip express trains that do NOT stop at alightSt!
+        if (pat.skipSet?.has(alightSt) || pat.skipStationIds?.includes(alightSt)) return null;
+
+        // Ensure the trip departs in the intended direction (guards against wrong-way short-turn
+        // trips on loop lines and picks the exact outbound vs inbound leg on M34!)
+        if (!pat.isExpress && stIds[boardIdx + 1] !== nextSt) continue;
+
+        const departSec = startSec + tt.stopRelSec[off + boardIdx];
+        if (minDepartSec !== undefined && departSec < minDepartSec) continue;
+        let arriveSec = -1;
+
+        const alightIdx = stIds.indexOf(alightSt, boardIdx + 1);
+        if (alightIdx >= 0) {
+          if (pat.isExpress && alightIdx - boardIdx > legStops.length + 3) continue;
+          arriveSec = startSec + tt.stopRelSec[off + alightIdx];
+        } else if (pat.isLoop && stIds[0] === stIds[stIds.length - 1]) {
+          // Seamless loop seam wrap (e.g. M2 内环 西直门[17] -> 积水潭[0] -> 东直门[4]!):
+          // Verify next lap does not terminate early before reaching wrapIdx!
+          const wrapIdx = stIds.indexOf(alightSt);
+          if (wrapIdx < 0 || wrapIdx >= boardIdx) continue;
+          if (
+            pat.loopCutoffStopIdx !== undefined &&
+            boardIdx >= pat.loopCutoffStopIdx &&
+            pat.loopNextTerminusId !== undefined
+          ) {
+            const nextTermIdx = stIds.indexOf(pat.loopNextTerminusId);
+            if (nextTermIdx >= 0 && wrapIdx > nextTermIdx) continue;
+          }
+          const toSeamSec = tt.stopRelSec[off + stIds.length - 1] - tt.stopRelSec[off + boardIdx];
+          const fromSeamSec = tt.stopRelSec[off + wrapIdx];
+          arriveSec = departSec + toSeamSec + fromSeamSec;
+        } else {
+          continue;
         }
-        const toSeamSec = tt.stopRelSec[off + stIds.length - 1] - tt.stopRelSec[off + boardIdx];
-        const fromSeamSec = tt.stopRelSec[off + wrapIdx];
-        arriveSec = departSec + toSeamSec + fromSeamSec;
-      } else {
-        return null;
-      }
 
-      return { departSec, arriveSec };
+        return { departSec, arriveSec };
+      }
     };
 
     let best: {
@@ -617,7 +659,7 @@ export class RoutePlanner {
       // Check up to 24 upcoming departures in this direction
       for (let k = lo; k < Math.min(deps.length, lo + 24); k++) {
         const dep = deps[k];
-        const timing = evaluateDeparture(dep);
+        const timing = evaluateDeparture(dep, readyClockSec);
         if (!timing) continue;
 
         const waitSec = Math.max(0, timing.departSec - readyClockSec);
@@ -754,7 +796,163 @@ export class RoutePlanner {
     return found;
   }
 
-  /** Compute up to 3–4 distinct recommended routes (Fastest / Fewest Transfers / Less Walking / Alt) */
+  /**
+   * Checks real cross-line through-running patterns (e.g. 房-9跨线车: 阎村东 ⇄ 国家图书馆) as a direct 0-transfer line.
+   * Only emits a plan when a matching real through-running trip departs within 60 minutes of `departClockSec`.
+   */
+  private buildThroughDirectPlan(
+    originId: number,
+    destId: number,
+    tt: TimetableDataset | null,
+    departClockSec: number,
+  ): RoutePlan | null {
+    if (!tt || originId === destId) return null;
+
+    let bestPlan: RoutePlan | null = null;
+    let bestArrive = Infinity;
+
+    for (const pat of tt.patterns) {
+      if (!pat.isThrough || pat.throughSplitIdx === undefined || !pat.throughLineCode) continue;
+      const stIds = pat.stationIds;
+      const oIdx = stIds.indexOf(originId);
+      if (oIdx < 0) continue;
+      const dIdx = stIds.indexOf(destId, oIdx + 1);
+      if (dIdx < 0) continue;
+      // Must actually cross the junction to offer a true through-running advantage
+      if (!(oIdx < pat.throughSplitIdx && dIdx > pat.throughSplitIdx)) continue;
+
+      const idxLine = oIdx >= pat.throughSplitIdx ? pat.throughLineCode : pat.lineCode;
+      const byDir = tt.stationIndex.get(originId)?.get(idxLine);
+      if (!byDir) continue;
+
+      let matchedTripIdx = -1;
+      let matchedDepSec = 0;
+      let matchedArrSec = 0;
+      for (const deps of byDir.values()) {
+        for (let k = 0; k < deps.length; k++) {
+          const dep = deps[k];
+          if (dep.patternId !== pat.id) continue;
+          if (dep.departSec < departClockSec) continue;
+          if (dep.departSec - departClockSec > 3600) break;
+          const off = tt.tripStopOffset[dep.tripIndex];
+          const startSec = tt.tripStartSec[dep.tripIndex];
+          const depSec = startSec + tt.stopRelSec[off + oIdx];
+          const arrSec = startSec + tt.stopRelSec[off + dIdx];
+          if (matchedTripIdx < 0 || arrSec < matchedArrSec) {
+            matchedTripIdx = dep.tripIndex;
+            matchedDepSec = depSec;
+            matchedArrSec = arrSec;
+          }
+          break;
+        }
+      }
+      if (matchedTripIdx < 0 || matchedArrSec >= bestArrive) continue;
+
+      // Build real M25 / M9 segments & single 0-transfer RouteLegSummary
+      const segments: RouteSegmentDetail[] = [];
+      const edgeIds = new Set<number>();
+      const stationIds = new Set<number>([originId, destId]);
+      const tripIndices = new Set<number>([matchedTripIdx]);
+      const stops: RouteLegStopStep[] = [{ stationId: originId, intervalMin: 0, arrivalSec: matchedDepSec }];
+      const off = tt.tripStopOffset[matchedTripIdx];
+      const startSec = tt.tripStartSec[matchedTripIdx];
+      let legDist = 0;
+      let legDurSec = 0;
+
+      let validEdges = true;
+      for (let i = oIdx; i < dIdx; i++) {
+        const a = stIds[i];
+        const b = stIds[i + 1];
+        const segLine = i >= pat.throughSplitIdx ? pat.throughLineCode : pat.lineCode;
+        const hit = this.rideAdj[a]?.find((e) => e.lineCode === segLine && e.toStationId === b);
+        if (!hit) {
+          validEdges = false;
+          break;
+        }
+        const segMin = this.edgeDisplayMin[hit.edgeId] || Math.max(1, Math.round(hit.durationSec / 60));
+        const segDurSec = segMin * 60;
+        const arrSec = startSec + tt.stopRelSec[off + i + 1];
+        segments.push({
+          kind: 'ride',
+          lineCode: segLine,
+          fromStationId: a,
+          toStationId: b,
+          edgeId: hit.edgeId,
+          durationSec: segDurSec,
+          distanceMeters: hit.distanceMeters,
+          tripIndex: matchedTripIdx,
+          departSec: startSec + tt.stopRelSec[off + i],
+          arriveSec: arrSec,
+          terminusStationId: pat.terminusStationId,
+        });
+        edgeIds.add(hit.edgeId);
+        stationIds.add(a);
+        stationIds.add(b);
+        legDist += hit.distanceMeters;
+        legDurSec += segDurSec;
+        stops.push({ stationId: b, edgeId: hit.edgeId, intervalMin: segMin, arrivalSec: arrSec });
+      }
+      if (!validEdges) continue;
+
+      const termName = this.net.stations[pat.terminusStationId]?.name ?? '';
+      const leg: RouteLegSummary = {
+        lineCode: idxLine,
+        direction: termName ? `直通→${termName}` : pat.direction,
+        fromStationId: originId,
+        toStationId: destId,
+        stopCount: dIdx - oIdx,
+        durationSec: legDurSec,
+        waitSec: Math.max(0, matchedDepSec - departClockSec),
+        distanceMeters: legDist,
+        tripIndex: matchedTripIdx,
+        departSec: matchedDepSec,
+        arriveSec: matchedArrSec,
+        isShortTurn: false,
+        isExpress: false,
+        isThrough: true,
+        planName: pat.planName,
+        terminusStationId: pat.terminusStationId,
+        stops,
+      };
+      const { fareYuan, fareParts } = calculateRouteFare(
+        this.net,
+        segments.map((s) => ({
+          lineCode: s.lineCode,
+          fromStationId: s.fromStationId,
+          toStationId: s.toStationId,
+          stopCount: 1,
+          durationSec: s.durationSec,
+          waitSec: 0,
+          distanceMeters: s.distanceMeters,
+          stops: [],
+        })),
+        (f, t) => this.getShortestIntegratedDistance(f, t),
+      );
+      bestArrive = matchedArrSec;
+      bestPlan = {
+        id: `THROUGH:${pat.id}:${originId}-${destId}`,
+        tag: pat.planName.replace('跨线车', '直通'),
+        originId,
+        destinationId: destId,
+        totalDurationSec: legDurSec,
+        totalWaitSec: leg.waitSec,
+        totalDistanceMeters: legDist,
+        transferCount: 0,
+        fareYuan,
+        fareParts,
+        isWalkOnly: false,
+        segments,
+        legs: [leg],
+        edgeIds,
+        stationIds,
+        tripIndices,
+      };
+    }
+
+    return bestPlan;
+  }
+
+  /** Compute up to 5 distinct recommended routes (Direct Through / Fastest / Fewest Transfers / Less Walking / Alternatives) */
   planRoutes(
     originId: number,
     destId: number,
@@ -768,27 +966,34 @@ export class RoutePlanner {
       if (!plan) return;
       const sig = plan.isWalkOnly
         ? `WALK:${plan.originId}-${plan.destinationId}`
-        : plan.legs.map((l) => `${l.lineCode}:${l.fromStationId}-${l.toStationId}`).join('|');
+        : plan.legs.some((l) => l.isThrough)
+          ? plan.id
+          : plan.legs.map((l) => `${l.lineCode}:${l.fromStationId}-${l.toStationId}`).join('|');
       if (seenSigs.has(sig)) return;
       seenSigs.add(sig);
       candidates.push(plan);
     };
 
+    // 0. Real cross-line through-running direct route (e.g. 房-9跨线车 when departing within 60 min!)
+    const throughDirect = this.buildThroughDirectPlan(originId, destId, tt, departClockSec);
+    tryAdd(throughDirect);
+
     // 1. Fastest route (default)
     const fastest = this.runSingleSearch(originId, destId, 60, 1.0, null, '时间最短', tt, departClockSec);
     tryAdd(fastest);
 
-    // 2. Fewest transfers
-    const fewXfer = this.runSingleSearch(originId, destId, 540, 1.2, null, '少换乘', tt, departClockSec);
+    // 2. Fewest transfers (stronger penalty so genuinely fewer-transfer alternatives appear)
+    const fewXfer = this.runSingleSearch(originId, destId, 900, 1.3, null, '少换乘', tt, departClockSec);
     tryAdd(fewXfer);
 
     // 3. Avoid long-distance walking transfers
-    const lessWalk = this.runSingleSearch(originId, destId, 120, 2.6, null, '少步行换乘', tt, departClockSec);
+    const lessWalk = this.runSingleSearch(originId, destId, 120, 3.2, null, '少步行', tt, departClockSec);
     tryAdd(lessWalk);
 
     // 4. Alternative corridor (penalize edges from fastest route)
+    let alt1: RoutePlan | null = null;
     if (fastest) {
-      const alt = this.runSingleSearch(
+      alt1 = this.runSingleSearch(
         originId,
         destId,
         90,
@@ -798,13 +1003,45 @@ export class RoutePlanner {
         tt,
         departClockSec,
       );
-      if (alt && alt.totalDurationSec <= fastest.totalDurationSec * 1.45) {
-        tryAdd(alt);
+      if (alt1 && alt1.totalDurationSec <= fastest.totalDurationSec * 1.65) {
+        tryAdd(alt1);
       }
     }
 
-    candidates.sort((a, b) => a.totalDurationSec - b.totalDurationSec);
-    if (candidates.length > 0 && !candidates[0].isWalkOnly) candidates[0].tag = '时间最短';
-    return candidates.slice(0, 4);
+    // 5. Second diverse corridor when still < 5 options
+    if (fastest && candidates.length < 5) {
+      const combined = new Set<number>(fastest.edgeIds);
+      if (alt1) for (const eid of alt1.edgeIds) combined.add(eid);
+      const alt2 = this.runSingleSearch(
+        originId,
+        destId,
+        180,
+        1.5,
+        combined,
+        '备选二',
+        tt,
+        departClockSec,
+      );
+      if (alt2 && alt2.totalDurationSec <= fastest.totalDurationSec * 1.8) {
+        tryAdd(alt2);
+      }
+    }
+
+    candidates.sort((a, b) => {
+      const ta = a.legs.some((l) => l.isThrough);
+      const tb = b.legs.some((l) => l.isThrough);
+      // Keep direct real through-running train right at front when competitive!
+      if (ta !== tb) {
+        const aTotal = a.totalDurationSec + a.totalWaitSec;
+        const bTotal = b.totalDurationSec + b.totalWaitSec;
+        if (ta && aTotal <= bTotal + 360) return -1;
+        if (tb && bTotal <= aTotal + 360) return 1;
+      }
+      return a.totalDurationSec - b.totalDurationSec;
+    });
+    if (candidates.length > 0 && !candidates[0].isWalkOnly && !candidates[0].legs.some((l) => l.isThrough)) {
+      candidates[0].tag = '时间最短';
+    }
+    return candidates.slice(0, 5);
   }
 }

@@ -1011,6 +1011,7 @@ function main() {
     nominalDurationSec: number;
     displayMin: number;
     style: LineStyleMeta['style'];
+    oneWay?: boolean;
     badgeX?: number;
     badgeY?: number;
   }
@@ -1021,6 +1022,100 @@ function main() {
   for (const meta of LINE_META) {
     const seq = lineStationSeqs.get(meta.code) ?? [];
     if (seq.length < 2) continue;
+
+    // Special exact geometry for Capital Airport Express (M34) single-direction balloon loop:
+    // 北新桥 ⇄ 东直门 ⇄ 三元桥 → 3号航站楼 → 2号航站楼 → 三元桥 (2T CANNOT go directly to 3T!)
+    if (meta.code === 'M34') {
+      const bxq = stationByKey.get('北新桥')!;
+      const dzm = stationByKey.get('东直门')!;
+      const syq = stationByKey.get('三元桥')!;
+      const t3 = stationByKey.get('3号航站楼')!;
+      const t2 = stationByKey.get('2号航站楼')!;
+      const m34Raw = ai.tracks
+        .filter((t) => t.color.toUpperCase() === '#9776B0' && t.points.length >= 2)
+        .map((t) => t.points);
+
+      // Identify the 3 authentic BJMINI.ai strokes geometrically:
+      // - mainTrack: 北新桥 -> 东直门 -> 三元桥 -> 3号航站楼 (longest, connects 北新桥 & 3T)
+      // - t2Branch:  2号航站楼 -> merges onto mainTrack east of 三元桥
+      // - uturnLoop: 2T branch junction -> bottom U-turn -> 3号航站楼
+      const mainTrack = m34Raw.find(
+        (pts) =>
+          Math.hypot(pts[0].x - bxq.x, pts[0].y - bxq.y) < 15 &&
+          Math.hypot(pts[pts.length - 1].x - t3.x, pts[pts.length - 1].y - t3.y) < 15,
+      );
+      const t2Branch = m34Raw.find(
+        (pts) =>
+          pts !== mainTrack &&
+          Math.hypot(pts[0].x - t2.x, pts[0].y - t2.y) < 15,
+      );
+      const uturnLoop = m34Raw.find((pts) => pts !== mainTrack && pts !== t2Branch);
+
+      const pushM34Edge = (
+        a: OutputStation,
+        b: OutputStation,
+        pts: PdfPoint[],
+        distM: number,
+        displayMin: number,
+        oneWay: boolean,
+      ) => {
+        const simp = simplifyPolyline(pts, 0.035);
+        const arcLen = +polylineLength(simp).toFixed(2);
+        const flat: number[] = [];
+        for (const p of simp) flat.push(+p.x.toFixed(1), +p.y.toFixed(1));
+        edges.push({
+          id: edges.length,
+          lineCode: 'M34',
+          fromStationId: a.id,
+          toStationId: b.id,
+          waypoints: flat,
+          arcLength: arcLen,
+          distanceMeters: distM,
+          nominalDurationSec: displayMin * 60,
+          displayMin,
+          style: meta.style,
+          ...(oneWay ? { oneWay: true } : {}),
+        });
+        slicedCount++;
+      };
+
+      if (mainTrack && t2Branch && uturnLoop) {
+        const pBxq = projectPointToPolyline(bxq, mainTrack);
+        const pDzm = projectPointToPolyline(dzm, mainTrack);
+        const pSyq = projectPointToPolyline(syq, mainTrack);
+        const pT3 = projectPointToPolyline(t3, mainTrack);
+        const pMergeOnMain = projectPointToPolyline(t2Branch[t2Branch.length - 1], mainTrack);
+        // Ensure uturnLoop starts on t2Branch side and ends at 3T side
+        const uStartNearT3 =
+          Math.hypot(uturnLoop[0].x - t3.x, uturnLoop[0].y - t3.y) <
+          Math.hypot(uturnLoop[uturnLoop.length - 1].x - t3.x, uturnLoop[uturnLoop.length - 1].y - t3.y);
+        const t3ToT2Curve = uStartNearT3 ? uturnLoop : [...uturnLoop].reverse();
+
+        pushM34Edge(bxq, dzm, slicePolyline(mainTrack, pBxq.s, pDzm.s), 1622, 3, false);
+        pushM34Edge(dzm, syq, slicePolyline(mainTrack, pDzm.s, pSyq.s), 3022, 5, false);
+        pushM34Edge(syq, t3, slicePolyline(mainTrack, pSyq.s, pT3.s), 18322, 18, true);
+        pushM34Edge(
+          t3,
+          t2,
+          [{ x: t3.x, y: t3.y }, ...t3ToT2Curve, { x: t2.x, y: t2.y }],
+          7243,
+          14,
+          true,
+        );
+        pushM34Edge(
+          t2,
+          syq,
+          [...t2Branch, ...slicePolyline(mainTrack, pMergeOnMain.s, pSyq.s).slice(1)],
+          20738,
+          19,
+          true,
+        );
+        console.log('[network] Built exact 5-segment M34 one-way balloon loop from BJMINI.ai!');
+      } else {
+        console.warn('[network] Could not locate all 3 raw M34 strokes in BJMINI.ai!');
+      }
+      continue;
+    }
     const isSub = meta.style === 'suburban_double';
     const chains = chainsByLine.get(meta.code) ?? [];
 
