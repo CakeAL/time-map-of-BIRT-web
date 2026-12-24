@@ -124,8 +124,21 @@ function cleanRawSvgForUsvg(svgRaw: string): string {
       },
     );
   }
+  // 5. Fix original BJMINI.ai typo in 火器营–长春桥 "慈寿寺 5" vertical pill (OCG 105):
+  //    An accidental empty glyph (whitespace/newline) between "慈" (y=918.854) and "寿寺"
+  //    pushed "寿" (y=929.321) and "寺" (y=934.320) down by ~5.47pt so "寺" overlapped "5".
+  let fixedVerticalPills = 0;
+  s = s.replace(
+    /(<g fill="rgb\(31\.399536%, 23\.498535%, 8\.599854%\)" fill-opacity="1">\s*<use xlink:href="#glyph-\d+-\d+" x="636\.903\d*" y="918\.853\d*"\/>\s*<\/g>)\s*<g fill="rgb\(31\.399536%, 23\.498535%, 8\.599854%\)" fill-opacity="1">\s*<use xlink:href="#glyph-\d+-\d+" x="638\.268\d*" y="924\.035\d*"\/>\s*<\/g>\s*(<g fill="rgb\(31\.399536%, 23\.498535%, 8\.599854%\)" fill-opacity="1">\s*<use xlink:href="#glyph-\d+-\d+" x="636\.903\d*" y=")929\.321416("\/>\s*<use xlink:href="#glyph-\d+-\d+" x="636\.903\d*" y=")934\.319956("\/>\s*<\/g>)/,
+    (_, firstChar: string, beforeSecondY: string, beforeThirdY: string, afterThirdY: string) => {
+      fixedVerticalPills++;
+      // Align "寿" (+4.99854) and "寺" (+9.99708) from "慈" (918.853872), matching all other 3-char vertical pills
+      return `${firstChar}\n${beforeSecondY}923.852412${beforeThirdY}928.850952${afterThirdY}`;
+    },
+  );
+
   console.log(
-    `  [svg-clean] masks converted: ${maskOpacity.size}, gradient clipPaths inlined: ${inlinedGrads}, source <use> inlined: ${inlinedSources}`,
+    `  [svg-clean] masks converted: ${maskOpacity.size}, gradient clipPaths inlined: ${inlinedGrads}, source <use> inlined: ${inlinedSources}, vertical pills fixed: ${fixedVerticalPills}`,
   );
 
   if (!/filter="url\(#/.test(s)) {
