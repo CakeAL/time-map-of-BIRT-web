@@ -83,6 +83,20 @@ function easeInOutCubic(t: number): number {
 }
 
 /**
+ * C1-continuous segment progress curve matching real express pass-through physics:
+ * - stop -> stop:  S-curve ease-in-out (accelerates from 0, brakes to 0)
+ * - stop -> skip:  2u² - u³ (accelerates from 0, passes skipped station at cruise speed 1.0)
+ * - skip -> skip:  linear u (pure constant cruise speed 1.0)
+ * - skip -> stop:  u + u² - u³ (passes skipped station at cruise speed 1.0, brakes to 0)
+ */
+function segmentEase(u: number, skipFrom: boolean, skipTo: boolean): number {
+  if (skipFrom && skipTo) return u;
+  if (!skipFrom && skipTo) return u * u * (2 - u);
+  if (skipFrom && !skipTo) return u * (1 + u - u * u);
+  return easeInOutCubic(u);
+}
+
+/**
  * Zero-GC SOA real-time train simulator.
  * Strictly parks trains at station coordinates when virtual clock matches timetable arrival/departure.
  */
@@ -295,7 +309,7 @@ export class TrainSimulator {
           } else {
             const runU = (relNow - (t0 + dwellFrom)) / Math.max(1, segDur - dwellFrom - dwellTo);
             const uClamped = Math.max(0, Math.min(1, runU));
-            const smoothU = skipFrom && skipTo ? uClamped : easeInOutCubic(uClamped);
+            const smoothU = segmentEase(uClamped, skipFrom, skipTo);
             this.sampleSegment(segLine, fromSt, toSt, smoothU);
           }
         }
@@ -450,7 +464,7 @@ export class TrainSimulator {
     const t0 = tt.stopRelSec[off + sLo];
     const t1 = tt.stopRelSec[off + sHi];
     const segDur = Math.max(1, t1 - t0);
-    const skipSet = pat.skipStationIds ? new Set(pat.skipStationIds) : null;
+    const skipSet = pat.skipSet ?? (pat.skipStationIds ? new Set(pat.skipStationIds) : null);
     const skipFrom = skipSet?.has(stIds[sLo]) ?? false;
     const skipTo = skipSet?.has(stIds[sHi]) ?? false;
 
@@ -492,7 +506,7 @@ export class TrainSimulator {
       this.sampleSegment(segLineCode, stIds[sLo], stIds[sHi], 1);
     } else {
       u = Math.max(0, Math.min(1, (relNow - (t0 + dwellFrom)) / Math.max(1, segDur - dwellFrom - dwellTo)));
-      const smoothU = skipFrom && skipTo ? u : easeInOutCubic(u);
+      const smoothU = segmentEase(u, skipFrom, skipTo);
       this.sampleSegment(segLineCode, stIds[sLo], stIds[sHi], smoothU);
     }
 
