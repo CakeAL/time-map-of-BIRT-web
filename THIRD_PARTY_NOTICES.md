@@ -18,6 +18,7 @@ The following files are derivative works compiled or extracted from **《北京�
 - `public/data/map_times.bin.gz`
 - `public/assets/*`
 - `public/favicon.svg`
+- `public/icons/*` (PWA app icons rasterized from `public/favicon.svg`)
 
 In strict accordance with the original author's license, these derivative map assets remain licensed under **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)**:
 
