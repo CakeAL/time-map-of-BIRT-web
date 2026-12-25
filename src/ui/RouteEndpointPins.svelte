@@ -4,101 +4,121 @@
 
   interface Props {
     originStation: StationInfo | null;
+    waypoints?: StationInfo[];
     destStation: StationInfo | null;
     onMountSync?: () => void;
   }
 
-  let { originStation, destStation, onMountSync }: Props = $props();
+  let { originStation, waypoints = [], destStation, onMountSync }: Props = $props();
 
   let originEl = $state<HTMLDivElement | null>(null);
   let destEl = $state<HTMLDivElement | null>(null);
+  const waypointEls: Array<HTMLDivElement | null> = [];
 
-  let lastOx = -99999;
-  let lastOy = -99999;
-  let lastDx = -99999;
-  let lastDy = -99999;
-  let lastOVis = false;
-  let lastDVis = false;
-  let lastSpread = false;
+  // Pre-allocated zero-GC scratch arrays (max 10 pins: origin + 8 waypoints + dest)
+  const MAX_PINS = 10;
+  const lastX = new Float64Array(MAX_PINS);
+  const lastY = new Float64Array(MAX_PINS);
+  const lastVis = new Uint8Array(MAX_PINS);
+  const curX = new Float64Array(MAX_PINS);
+  const curY = new Float64Array(MAX_PINS);
+  const curVis = new Uint8Array(MAX_PINS);
+  const curShift = new Float64Array(MAX_PINS);
+  const lastShift = new Float64Array(MAX_PINS);
+  lastX.fill(-99999);
+  lastY.fill(-99999);
 
-  /** Called directly inside rAF (0 Svelte reactivity overhead, 0 DOM writes when stationary) */
+  function attachWaypointEl(idx: number) {
+    return (el: HTMLDivElement) => {
+      waypointEls[idx] = el;
+      lastX[idx + 1] = -99999;
+      lastY[idx + 1] = -99999;
+      lastVis[idx + 1] = 0;
+      onMountSync?.();
+      return () => {
+        if (waypointEls[idx] === el) waypointEls[idx] = null;
+      };
+    };
+  }
+
+  /** Called directly inside rAF (0 Svelte reactivity overhead, 0 allocations, 0 DOM writes when stationary) */
   export function sync(cam: CameraSpring): void {
     const pad = 72;
     const vw = cam.viewportW;
     const vh = cam.viewportH;
 
-    let ox = NaN;
-    let oy = NaN;
-    let oVis = false;
-    if (originStation && originEl) {
-      ox = cam.worldToScreenX(originStation.x);
-      oy = cam.worldToScreenY(originStation.y);
-      oVis = ox > -pad && ox < vw + pad && oy > -pad && oy < vh + pad;
+    const wpCount = Math.min(8, waypoints.length);
+    const total = wpCount + 2; // slot 0 = origin, 1..wpCount = waypoints, wpCount+1 = dest
+
+    for (let i = 0; i < total; i++) {
+      const st = i === 0 ? originStation : i === total - 1 ? destStation : waypoints[i - 1];
+      const el = i === 0 ? originEl : i === total - 1 ? destEl : waypointEls[i - 1];
+      curShift[i] = 0;
+      if (st && el) {
+        const sx = cam.worldToScreenX(st.x);
+        const sy = cam.worldToScreenY(st.y);
+        curX[i] = sx;
+        curY[i] = sy;
+        curVis[i] = sx > -pad && sx < vw + pad && sy > -pad && sy < vh + pad ? 1 : 0;
+      } else {
+        curVis[i] = 0;
+      }
     }
 
-    let dx = NaN;
-    let dy = NaN;
-    let dVis = false;
-    if (destStation && destEl) {
-      dx = cam.worldToScreenX(destStation.x);
-      dy = cam.worldToScreenY(destStation.y);
-      dVis = dx > -pad && dx < vw + pad && dy > -pad && dy < vh + pad;
+    // Gently nudge apart horizontally if two visible pins sit very close on screen
+    for (let i = 0; i < total; i++) {
+      if (!curVis[i]) continue;
+      for (let j = i + 1; j < total; j++) {
+        if (!curVis[j]) continue;
+        if (Math.hypot(curX[j] - curX[i], curY[j] - curY[i]) < 64) {
+          if (curX[i] <= curX[j]) {
+            curShift[i] -= 14;
+            curShift[j] += 14;
+          } else {
+            curShift[i] += 14;
+            curShift[j] -= 14;
+          }
+        }
+      }
     }
 
-    // Gently nudge apart horizontally if origin & destination sit very close on screen
-    const spread = oVis && dVis && Math.hypot(dx - ox, dy - oy) < 64;
-    const shiftO = spread ? (ox <= dx ? -16 : 16) : 0;
-    const shiftD = spread ? (dx < ox ? -16 : 16) : 0;
-
-    if (originEl) {
-      if (oVis !== lastOVis) {
-        originEl.style.visibility = oVis ? 'visible' : 'hidden';
-        lastOVis = oVis;
+    for (let i = 0; i < total; i++) {
+      const el = i === 0 ? originEl : i === total - 1 ? destEl : waypointEls[i - 1];
+      if (!el) continue;
+      const vis = curVis[i];
+      if (vis !== lastVis[i]) {
+        el.style.visibility = vis ? 'visible' : 'hidden';
+        lastVis[i] = vis;
       }
       if (
-        oVis &&
-        (Math.abs(ox - lastOx) > 0.08 || Math.abs(oy - lastOy) > 0.08 || spread !== lastSpread)
+        vis &&
+        (Math.abs(curX[i] - lastX[i]) > 0.08 ||
+          Math.abs(curY[i] - lastY[i]) > 0.08 ||
+          Math.abs(curShift[i] - lastShift[i]) > 0.08)
       ) {
-        originEl.style.transform = `translate3d(${(ox + shiftO).toFixed(1)}px,${oy.toFixed(1)}px,0)`;
-        lastOx = ox;
-        lastOy = oy;
+        el.style.transform = `translate3d(${(curX[i] + curShift[i]).toFixed(1)}px,${curY[i].toFixed(1)}px,0)`;
+        lastX[i] = curX[i];
+        lastY[i] = curY[i];
+        lastShift[i] = curShift[i];
       }
     }
-
-    if (destEl) {
-      if (dVis !== lastDVis) {
-        destEl.style.visibility = dVis ? 'visible' : 'hidden';
-        lastDVis = dVis;
-      }
-      if (
-        dVis &&
-        (Math.abs(dx - lastDx) > 0.08 || Math.abs(dy - lastDy) > 0.08 || spread !== lastSpread)
-      ) {
-        destEl.style.transform = `translate3d(${(dx + shiftD).toFixed(1)}px,${dy.toFixed(1)}px,0)`;
-        lastDx = dx;
-        lastDy = dy;
-      }
-    }
-
-    lastSpread = spread;
   }
 
-  // Reset cached coords & trigger immediate sync the exact microtask originEl/destEl mounts
+  // Reset cached coords & trigger immediate sync whenever pin set changes
   $effect(() => {
     void originStation?.id;
     void destStation?.id;
-    const hasDom = Boolean(originEl || destEl);
-    lastOx = -99999;
-    lastOy = -99999;
-    lastDx = -99999;
-    lastDy = -99999;
-    lastOVis = false;
-    lastDVis = false;
+    for (let i = 0; i < waypoints.length; i++) void waypoints[i]?.id;
+    const hasDom = Boolean(originEl || destEl || waypoints.length > 0);
+    lastX.fill(-99999);
+    lastY.fill(-99999);
+    lastVis.fill(0);
+    lastShift.fill(0);
     if (hasDom) onMountSync?.();
   });
 </script>
 
-{#if originStation || destStation}
+{#if originStation || destStation || waypoints.length > 0}
   <div class="route-pins-layer" aria-hidden="true">
     {#if originStation}
       {#key originStation.id}
@@ -123,6 +143,28 @@
         </div>
       {/key}
     {/if}
+
+    {#each waypoints as wp, idx (`${idx}-${wp.id}`)}
+      <div class="pin-anchor waypoint" {@attach attachWaypointEl(idx)}>
+        <span class="pin-ring"></span>
+        <div class="pin-capsule-wrap">
+          <div class="pin-capsule">
+            <span class="pin-wp-num tabular-nums">{idx + 1}</span>
+            <span class="pin-text">途经</span>
+          </div>
+          <svg class="pin-caret" viewBox="0 0 12 6" width="12" height="6">
+            <path d="M1 0 L6 5.4 L11 0 Z" fill="var(--pin-bg)" />
+            <path
+              d="M0.6 0 L6 5.6 L11.4 0"
+              fill="none"
+              stroke="var(--pin-rim)"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+      </div>
+    {/each}
 
     {#if destStation}
       {#key destStation.id}
@@ -178,6 +220,14 @@
     --pin-ring: rgba(16, 185, 129, 0.56);
   }
 
+  .pin-anchor.waypoint {
+    --pin-bg: #d97706;
+    --pin-fg: #ffffff;
+    --pin-rim: #ffffff;
+    --pin-shadow: rgba(217, 119, 6, 0.34);
+    --pin-ring: rgba(245, 158, 11, 0.52);
+  }
+
   .pin-anchor.dest {
     --pin-bg: #e11d48;
     --pin-fg: #ffffff;
@@ -194,6 +244,14 @@
     --pin-ring: rgba(52, 211, 153, 0.65);
   }
 
+  :global(:root[data-theme='dark']) .pin-anchor.waypoint {
+    --pin-bg: #fbbf24;
+    --pin-fg: #451a03;
+    --pin-rim: #0d1424;
+    --pin-shadow: rgba(0, 0, 0, 0.55);
+    --pin-ring: rgba(251, 191, 36, 0.65);
+  }
+
   :global(:root[data-theme='dark']) .pin-anchor.dest {
     --pin-bg: #fb7185;
     --pin-fg: #4c0519;
@@ -202,7 +260,6 @@
     --pin-ring: rgba(251, 113, 133, 0.65);
   }
 
-  /* Subtle continuous M3 Expressive station beacon */
   .pin-ring {
     position: absolute;
     left: 0;
@@ -216,7 +273,6 @@
     animation: m3EndpointPulse 2.4s cubic-bezier(0.2, 0, 0, 1) infinite;
   }
 
-  /* Compact M3 Expressive Capsule Tag positioned closely above station symbol */
   .pin-capsule-wrap {
     position: absolute;
     left: 0;
@@ -254,7 +310,6 @@
     box-sizing: border-box;
   }
 
-  /* Hollow circle for 起点 (departing) vs crisp bullseye dot for 终点 (arriving) */
   .pin-glyph-dot.start {
     border: 2px solid currentColor;
     background: transparent;
@@ -265,8 +320,22 @@
     box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 32%, transparent);
   }
 
+  .pin-wp-num {
+    width: 14px;
+    height: 14px;
+    border-radius: 999px;
+    background: color-mix(in srgb, currentColor 20%, transparent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
   .pin-text {
-    font-family: var(--font-ui);
+    font-family: var(--font-sans);
     font-size: 11.5px;
     font-weight: 800;
     letter-spacing: 0.04em;

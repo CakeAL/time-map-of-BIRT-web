@@ -1,3 +1,4 @@
+import { fetchCachedAsset } from '../core/cachedAsset';
 import type {
   EdgeRuntimeGeom,
   NetworkData,
@@ -61,18 +62,6 @@ function createProgram(gl: WebGL2RenderingContext, vSrc: string, fSrc: string): 
     throw new Error(`Program link error: ${gl.getProgramInfoLog(prog)}`);
   }
   return prog;
-}
-
-async function fetchMaybeGzipped(url: string): Promise<ArrayBuffer> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
-  const buf = await res.arrayBuffer();
-  const head = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
-  if (head[0] === 0x1f && head[1] === 0x8b && typeof DecompressionStream !== 'undefined') {
-    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return await new Response(stream).arrayBuffer();
-  }
-  return buf;
 }
 
 interface GpuMeshLayer {
@@ -258,6 +247,11 @@ export class WebGLMapRenderer {
   private popVel = 0.0;
   private pulseStartTime = -10;
   private lastRouteKey = '';
+  private routeMinX = 0;
+  private routeMinY = 0;
+  private routeMaxX = 0;
+  private routeMaxY = 0;
+  private hasRouteBBox = false;
   private disposed = false;
 
   onMeshLoaded?: () => void;
@@ -525,8 +519,20 @@ export class WebGLMapRenderer {
 
   private async loadBmgMesh(url: string, target: 'base' | 'times'): Promise<void> {
     try {
-      const buf = await fetchMaybeGzipped(url);
+      const buf = await fetchCachedAsset(url, {
+        onBackgroundUpdate: (freshBuf) => {
+          if (!this.disposed) this.uploadBmgMeshBuffer(url, freshBuf, target);
+        },
+      });
       if (this.disposed) return;
+      this.uploadBmgMeshBuffer(url, buf, target);
+    } catch (e) {
+      console.error('Failed to load BMG mesh:', url, e);
+    }
+  }
+
+  private uploadBmgMeshBuffer(url: string, buf: ArrayBuffer, target: 'base' | 'times'): void {
+    try {
       const view = new DataView(buf);
       const magic = String.fromCharCode(
         view.getUint8(0),
@@ -626,12 +632,19 @@ export class WebGLMapRenderer {
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idxSlice, gl.STATIC_DRAW);
       gl.bindVertexArray(null);
 
+      const prev = target === 'base' ? this.baseMesh : this.timesMesh;
+      if (prev) {
+        gl.deleteVertexArray(prev.vao);
+        gl.deleteBuffer(prev.vbo);
+        gl.deleteBuffer(prev.ebo);
+      }
+
       const layer: GpuMeshLayer = { vao, vbo, ebo, indexCount: idxCount };
       if (target === 'base') this.baseMesh = layer;
       else this.timesMesh = layer;
       this.onMeshLoaded?.();
     } catch (e) {
-      console.error('Failed to load BMG mesh:', url, e);
+      console.error('Failed to decode BMG mesh:', url, e);
     }
   }
 
@@ -651,11 +664,23 @@ export class WebGLMapRenderer {
       this.baseMaskCount = 0;
       this.timesMaskCount = 0;
       this.labelMaskCount = 0;
+      this.hasRouteBBox = false;
       this.trackStateData.fill(0);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.trackStateVbo);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.trackStateData);
       return;
     }
+
+    let rMinX = Infinity;
+    let rMinY = Infinity;
+    let rMaxX = -Infinity;
+    let rMaxY = -Infinity;
+    const expandBBox = (x: number, y: number, pad: number) => {
+      if (x - pad < rMinX) rMinX = x - pad;
+      if (x + pad > rMaxX) rMaxX = x + pad;
+      if (y - pad < rMinY) rMinY = y - pad;
+      if (y + pad > rMaxY) rMaxY = y + pad;
+    };
 
     // Collect active virtual-transfer station pairs in this route
     const activeVirtPairs = new Set<string>();
@@ -689,6 +714,7 @@ export class WebGLMapRenderer {
       if (!st) continue;
       const spec = stationClipSpec(st);
       baseDiscs.push(st.x, st.y, spec.radius, spec.shape);
+      expandBBox(st.x, st.y, spec.radius + 14);
 
       const lb = st.label;
       if (lb) {
@@ -700,6 +726,8 @@ export class WebGLMapRenderer {
         const y0 = lb.y - sz * 0.96 - pad;
         const y1 = lb.y + sz * 0.16 + pad;
         labelRects.push((x0 + x1) * 0.5, (y0 + y1) * 0.5, (x1 - x0) * 0.5, (y1 - y0) * 0.5);
+        expandBBox(x0, y0, 4);
+        expandBBox(x1, y1, 4);
 
         if (st.enName && lb.enX !== undefined && lb.enY !== undefined) {
           const enSz = lb.enSize || 4;
@@ -709,6 +737,8 @@ export class WebGLMapRenderer {
           const ey0 = lb.enY - enSz * 0.85 - pad * 0.6;
           const ey1 = lb.enY + enSz * 0.28 + pad * 0.6;
           labelRects.push((ex0 + ex1) * 0.5, (ey0 + ey1) * 0.5, (ex1 - ex0) * 0.5, (ey1 - ey0) * 0.5);
+          expandBBox(ex0, ey0, 4);
+          expandBBox(ex1, ey1, 4);
         }
       }
     }
@@ -726,8 +756,13 @@ export class WebGLMapRenderer {
       const geom = this.edgeGeoms[eid];
       if (!geom) continue;
       const e = geom.edge;
+      const wpts = e.waypoints;
+      for (let wi = 0; wi + 1 < wpts.length; wi += 2) {
+        expandBBox(wpts[wi], wpts[wi + 1], 10);
+      }
       const bx = e.badgeX ?? geom.midX;
       const by = e.badgeY ?? geom.midY;
+      expandBBox(bx, by, 12);
       if (e.style === 'suburban_double') {
         timesDiscs.push(bx, by, 6.75, 1);
       } else {
@@ -736,6 +771,7 @@ export class WebGLMapRenderer {
         if (e.extraBadges) {
           for (const [ex, ey] of e.extraBadges) {
             timesDiscs.push(ex, ey + 0.42, 5.75, 2);
+            expandBBox(ex, ey, 12);
           }
         }
       }
@@ -766,6 +802,12 @@ export class WebGLMapRenderer {
     this.timesMaskCount = timesDiscs.length / 4;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.timesMaskVbo);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(timesDiscs), gl.DYNAMIC_DRAW);
+
+    this.hasRouteBBox = Number.isFinite(rMinX);
+    this.routeMinX = rMinX;
+    this.routeMinY = rMinY;
+    this.routeMaxX = rMaxX;
+    this.routeMaxY = rMaxY;
   }
 
   /** Renders crisp floating suburban train number micro-pills (S101, S288, S501, S601...) with 0-GC row scratch */
@@ -857,7 +899,8 @@ export class WebGLMapRenderer {
   }
 
   resize(cssWidth: number, cssHeight: number): void {
-    const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+    const maxDpr = cssWidth < 768 ? 2.0 : 2.5;
+    const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
     const canvas = this.gl.canvas as HTMLCanvasElement;
     const pw = Math.max(1, Math.round(cssWidth * dpr));
     const ph = Math.max(1, Math.round(cssHeight * dpr));
@@ -951,8 +994,8 @@ export class WebGLMapRenderer {
     }
 
     const pulseAge = params.timeSec - this.pulseStartTime;
-    if (params.selectedStationId !== null) {
-      // Keep the M3 station-theme sonar ripple gently breathing while a station is selected
+    if (params.selectedStationId !== null && pulseAge < 3.6) {
+      // Run two M3 sonar pulse cycles (~3.6s) then settle back to 0% GPU idle sleep!
       animating = true;
     }
 
@@ -985,12 +1028,38 @@ export class WebGLMapRenderer {
       this.drawBmgMesh(this.timesMesh, vw, vh, cam, this.intervalMix * baseOpacity, true);
     }
 
-    // DC 4: Direct Background Element Highlight for Active Route (3-Bit GPU Stencil, ZERO redrawn lines/badges!)
+    // DC 4: Direct Background Element Highlight for Active Route (3-Bit GPU Stencil + Tight Scissor!)
     if (
       params.activeRoute &&
       this.routeDimMix > 0.01 &&
       (this.baseMaskCount > 0 || this.timesMaskCount > 0 || this.labelMaskCount > 0)
     ) {
+      const canvasEl = gl.canvas as HTMLCanvasElement;
+      let scissorActive = false;
+      let routeVisible = true;
+      if (this.hasRouteBBox) {
+        const dprX = canvasEl.width / Math.max(1, vw);
+        const dprY = canvasEl.height / Math.max(1, vh);
+        const sx0 = (vw * 0.5 + (this.routeMinX - cam.x) * cam.zoom) * dprX;
+        const sx1 = (vw * 0.5 + (this.routeMaxX - cam.x) * cam.zoom) * dprX;
+        const syTop = (vh * 0.5 + (this.routeMinY - cam.y) * cam.zoom) * dprY;
+        const syBot = (vh * 0.5 + (this.routeMaxY - cam.y) * cam.zoom) * dprY;
+        const scX = Math.max(0, Math.floor(sx0) - 4);
+        const scY = Math.max(0, Math.floor(canvasEl.height - syBot) - 4);
+        const scRight = Math.min(canvasEl.width, Math.ceil(sx1) + 4);
+        const scTop = Math.min(canvasEl.height, Math.ceil(canvasEl.height - syTop) + 4);
+        const scW = scRight - scX;
+        const scH = scTop - scY;
+        if (scW <= 0 || scH <= 0) {
+          routeVisible = false;
+        } else {
+          gl.enable(gl.SCISSOR_TEST);
+          gl.scissor(scX, scY, scW, scH);
+          scissorActive = true;
+        }
+      }
+
+      if (routeVisible) {
       gl.clearStencil(0);
       gl.stencilMask(0xff);
       gl.clear(gl.STENCIL_BUFFER_BIT);
@@ -1070,6 +1139,10 @@ export class WebGLMapRenderer {
 
       gl.stencilMask(0xff);
       gl.disable(gl.STENCIL_TEST);
+      }
+      if (scissorActive) {
+        gl.disable(gl.SCISSOR_TEST);
+      }
     }
 
     // DC 5: Clicked Station M3 Expanding Sonar Pulse + Real Original Vector Scale-Up (no fake circle!)

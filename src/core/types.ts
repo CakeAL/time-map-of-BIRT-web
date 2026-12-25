@@ -229,11 +229,34 @@ export interface FarePart {
   separate?: boolean;
 }
 
+export interface RouteStageSummary {
+  index: number;
+  fromStationId: number;
+  toStationId: number;
+  departClockSec: number;
+  arriveClockSec: number;
+  durationSec: number;
+  waitSec: number;
+  distanceMeters: number;
+  transferCount: number;
+  fareYuan: number;
+  /** Segment slice [segStart, segEnd) inside parent RoutePlan.segments */
+  segStart: number;
+  segEnd: number;
+  /** Leg slice [legStart, legEnd) inside parent RoutePlan.legs */
+  legStart: number;
+  legEnd: number;
+}
+
 export interface RoutePlan {
   id: string;
   tag: string;
   originId: number;
   destinationId: number;
+  /** Ordered stop IDs for multi-stage itineraries (length >= 3: [A, B, C, ...]) */
+  waypointIds?: number[];
+  /** Per-stage breakdown when planning A -> B -> C -> D multi-stage trips */
+  stages?: RouteStageSummary[];
   /** Pure travel time (sum of BJMINI.ai ride segments + transfer walks), excluding waiting */
   totalDurationSec: number;
   /** Explicit waiting time for live timetable trains (displayed transparently in UI) */

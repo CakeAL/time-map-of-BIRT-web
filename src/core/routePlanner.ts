@@ -1,11 +1,13 @@
 import { calculateRouteFare, SEPARATE_FARE_LINES } from './fareCalculator';
 import type {
+  FarePart,
   LegServiceStatus,
   NetworkData,
   RouteLegStopStep,
   RouteLegSummary,
   RoutePlan,
   RouteSegmentDetail,
+  RouteStageSummary,
   TimetableDataset,
 } from './types';
 
@@ -1405,5 +1407,203 @@ export class RoutePlanner {
       }
     }
     return top;
+  }
+
+  /**
+   * Plans multi-stage A -> B -> C -> D itineraries by chaining timetable arrival times stage-by-stage.
+   * For 2 stops, delegates directly to `planRoutes` to preserve all single-trip diverse alternatives.
+   */
+  planMultiStageRoutes(
+    stopIds: number[],
+    tt: TimetableDataset | null,
+    departClockSec: number,
+  ): RoutePlan[] {
+    const clean: number[] = [];
+    for (const id of stopIds) {
+      if (clean.length === 0 || clean[clean.length - 1] !== id) {
+        clean.push(id);
+      }
+    }
+    if (clean.length < 2) return [];
+    if (clean.length === 2) {
+      return this.planRoutes(clean[0], clean[1], tt, departClockSec);
+    }
+
+    const strategies: Array<{
+      tag: string;
+      transferPenaltySec: number;
+      longTransferMultiplier: number;
+      preferThrough: boolean;
+    }> = [
+      { tag: '时间最短', transferPenaltySec: 60, longTransferMultiplier: 1.0, preferThrough: true },
+      { tag: '少换乘', transferPenaltySec: 900, longTransferMultiplier: 1.3, preferThrough: true },
+      { tag: '少步行', transferPenaltySec: 120, longTransferMultiplier: 3.2, preferThrough: false },
+    ];
+
+    const candidates: RoutePlan[] = [];
+    const seenSigs = new Set<string>();
+
+    for (const strat of strategies) {
+      const mergedSegments: RouteSegmentDetail[] = [];
+      const mergedLegs: RouteLegSummary[] = [];
+      const mergedEdgeIds = new Set<number>();
+      const mergedStationIds = new Set<number>(clean);
+      const mergedTripIndices = new Set<number>();
+      const mergedFareParts: FarePart[] = [];
+      const stages: RouteStageSummary[] = [];
+
+      let totalDurationSec = 0;
+      let totalWaitSec = 0;
+      let totalDistanceMeters = 0;
+      let transferCount = 0;
+      let fareYuan = 0;
+      let curClock = ((departClockSec % 86400) + 86400) % 86400;
+      let failed = false;
+
+      for (let m = 0; m < clean.length - 1; m++) {
+        const fromId = clean[m];
+        const toId = clean[m + 1];
+
+        let stagePlan = this.runSingleSearch(
+          fromId,
+          toId,
+          strat.transferPenaltySec,
+          strat.longTransferMultiplier,
+          null,
+          strat.tag,
+          tt,
+          curClock,
+          strat.preferThrough,
+        );
+
+        if (strat.preferThrough) {
+          const directThrough = this.buildThroughDirectPlan(fromId, toId, tt, curClock);
+          if (
+            directThrough &&
+            (!stagePlan ||
+              directThrough.totalDurationSec + directThrough.totalWaitSec <=
+                stagePlan.totalDurationSec + stagePlan.totalWaitSec + 360)
+          ) {
+            stagePlan = directThrough;
+          }
+        }
+
+        if (!stagePlan) {
+          failed = true;
+          break;
+        }
+
+        const segStart = mergedSegments.length;
+        const legStart = mergedLegs.length;
+        for (const seg of stagePlan.segments) mergedSegments.push(seg);
+        for (const leg of stagePlan.legs) mergedLegs.push(leg);
+        for (const eid of stagePlan.edgeIds) mergedEdgeIds.add(eid);
+        for (const sid of stagePlan.stationIds) mergedStationIds.add(sid);
+        for (const tidx of stagePlan.tripIndices) mergedTripIndices.add(tidx);
+
+        // Compute exact stage arrival clock to chain into the next stage
+        let stageArriveSec = curClock + stagePlan.totalDurationSec + stagePlan.totalWaitSec;
+        for (let li = stagePlan.legs.length - 1; li >= 0; li--) {
+          const arr = stagePlan.legs[li].arriveSec;
+          if (arr !== undefined) {
+            // Add any trailing walking transfer after the last train leg
+            let trailingWalk = 0;
+            for (let si = stagePlan.segments.length - 1; si >= 0; si--) {
+              if (stagePlan.segments[si].kind === 'transfer') {
+                trailingWalk += stagePlan.segments[si].durationSec;
+              } else {
+                break;
+              }
+            }
+            stageArriveSec = arr + trailingWalk;
+            break;
+          }
+        }
+
+        const fromName = this.net.stations[fromId]?.name ?? '';
+        const toName = this.net.stations[toId]?.name ?? '';
+        mergedFareParts.push({
+          label: `第${m + 1}程 ${fromName}→${toName}`,
+          yuan: stagePlan.fareYuan,
+          separate: true,
+        });
+
+        stages.push({
+          index: m,
+          fromStationId: fromId,
+          toStationId: toId,
+          departClockSec: curClock,
+          arriveClockSec: stageArriveSec,
+          durationSec: stagePlan.totalDurationSec,
+          waitSec: stagePlan.totalWaitSec,
+          distanceMeters: stagePlan.totalDistanceMeters,
+          transferCount: stagePlan.transferCount,
+          fareYuan: stagePlan.fareYuan,
+          segStart,
+          segEnd: mergedSegments.length,
+          legStart,
+          legEnd: mergedLegs.length,
+        });
+
+        totalDurationSec += stagePlan.totalDurationSec;
+        totalWaitSec += stagePlan.totalWaitSec;
+        totalDistanceMeters += stagePlan.totalDistanceMeters;
+        transferCount += stagePlan.transferCount;
+        fareYuan += stagePlan.fareYuan;
+        curClock = ((stageArriveSec % 86400) + 86400) % 86400;
+      }
+
+      if (failed || stages.length !== clean.length - 1) continue;
+
+      const sig = stages
+        .map((st) => {
+          const stLegs = mergedLegs.slice(st.legStart, st.legEnd);
+          if (stLegs.length === 0) return `WALK:${st.fromStationId}-${st.toStationId}`;
+          return stLegs
+            .map((l) => `${l.lineCode}${l.isThrough ? '+T' : ''}:${l.fromStationId}-${l.toStationId}`)
+            .join(',');
+        })
+        .join('||');
+      if (seenSigs.has(sig)) continue;
+      seenSigs.add(sig);
+
+      candidates.push({
+        id: `MULTI:${sig}@${strat.tag}`,
+        tag: strat.tag,
+        originId: clean[0],
+        destinationId: clean[clean.length - 1],
+        waypointIds: clean,
+        stages,
+        totalDurationSec,
+        totalWaitSec,
+        totalDistanceMeters,
+        transferCount,
+        fareYuan,
+        fareParts: mergedFareParts,
+        isWalkOnly: mergedLegs.length === 0 && mergedSegments.length > 0,
+        segments: mergedSegments,
+        legs: mergedLegs,
+        edgeIds: mergedEdgeIds,
+        stationIds: mergedStationIds,
+        tripIndices: mergedTripIndices,
+      });
+    }
+
+    candidates.sort((a, b) => {
+      if (a.totalDurationSec !== b.totalDurationSec) return a.totalDurationSec - b.totalDurationSec;
+      if (a.transferCount !== b.transferCount) return a.transferCount - b.transferCount;
+      return a.totalWaitSec - b.totalWaitSec;
+    });
+    if (candidates.length > 0) {
+      candidates[0].tag = '时间最短';
+    }
+    let seenFastest = false;
+    for (const plan of candidates) {
+      if (plan.tag === '时间最短') {
+        if (!seenFastest) seenFastest = true;
+        else plan.tag = '备选方案';
+      }
+    }
+    return candidates;
   }
 }

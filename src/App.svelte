@@ -6,6 +6,8 @@
     loadTimetableDataset,
   } from './core/dataLoader';
   import { appState } from './core/layerStore.svelte';
+  import { pwaInstall } from './core/pwaInstall.svelte';
+  import type { RouteMapSnapshot } from './core/routeExport';
   import { RoutePlanner } from './core/routePlanner';
   import { TrainSimulator, type ActiveTrainInfo } from './core/trainSimulator';
   import type {
@@ -23,11 +25,14 @@
   import type LegendInfoDialog from './ui/LegendInfoDialog.svelte';
   import type LineExplorerModal from './ui/LineExplorerModal.svelte';
   import RouteEndpointPins from './ui/RouteEndpointPins.svelte';
-  import SearchRoutePanel from './ui/SearchRoutePanel.svelte';
-  import StationCard from './ui/StationCard.svelte';
+  import type SearchRoutePanel from './ui/SearchRoutePanel.svelte';
+  import type StationCard from './ui/StationCard.svelte';
   import type StationTimetableModal from './ui/StationTimetableModal.svelte';
-  import TrainTrackerPill from './ui/TrainTrackerPill.svelte';
+  import type TrainTrackerPill from './ui/TrainTrackerPill.svelte';
 
+  let SearchRoutePanelComp = $state<typeof SearchRoutePanel | null>(null);
+  let StationCardComp = $state<typeof StationCard | null>(null);
+  let TrainTrackerPillComp = $state<typeof TrainTrackerPill | null>(null);
   let LayerDrawerComp = $state<typeof LayerDrawer | null>(null);
   let LegendDialogComp = $state<typeof LegendInfoDialog | null>(null);
   let LineExplorerComp = $state<typeof LineExplorerModal | null>(null);
@@ -70,6 +75,17 @@
       ? (network.stations[appState.originStationId] ?? null)
       : null,
   );
+
+  const waypointStations = $derived.by(() => {
+    if (!network || appState.waypointStationIds.length === 0) return [];
+    const list = [];
+    for (const id of appState.waypointStationIds) {
+      if (id !== null && network.stations[id]) {
+        list.push(network.stations[id]);
+      }
+    }
+    return list;
+  });
 
   const destStation = $derived(
     network && appState.destinationStationId !== null
@@ -117,8 +133,17 @@
     }
   }
 
-  // Lazy-load heavy UI modals only on first open (cuts initial JS & CSS parse/transfer!)
+  // Lazy-load secondary UI panels & modals on demand (keeps initial JS & M3 color engine off the critical path!)
   $effect(() => {
+    if ((appState.showRoutePanel || appState.validRouteStopIds.length > 0) && !SearchRoutePanelComp) {
+      void import('./ui/SearchRoutePanel.svelte').then((m) => (SearchRoutePanelComp = m.default));
+    }
+    if (appState.selectedStationId !== null && !StationCardComp) {
+      void import('./ui/StationCard.svelte').then((m) => (StationCardComp = m.default));
+    }
+    if (trackedTrainInfo !== null && !TrainTrackerPillComp) {
+      void import('./ui/TrainTrackerPill.svelte').then((m) => (TrainTrackerPillComp = m.default));
+    }
     if (appState.showLayerDrawer && !LayerDrawerComp) {
       void import('./ui/LayerDrawer.svelte').then((m) => (LayerDrawerComp = m.default));
     }
@@ -136,13 +161,11 @@
   // Lazy-load active calendar timetable ONLY when needed (Live Trains, Route Planning, or Timetable Modal)
   $effect(() => {
     const cal = appState.calendar;
-    const needTimetable =
-      appState.showLiveTrains ||
-      appState.showTimetableModal ||
-      (appState.originStationId !== null && appState.destinationStationId !== null);
+    const hasRoutePair = appState.validRouteStopIds.length >= 2;
+    const needTimetable = appState.showLiveTrains || appState.showTimetableModal || hasRoutePair;
     if (network && needTimetable) {
       void ensureTimetable(cal).then(() => {
-        if (appState.originStationId !== null && appState.destinationStationId !== null) {
+        if (appState.validRouteStopIds.length >= 2) {
           recomputeRoutes();
         }
         wakeRenderLoop?.();
@@ -163,6 +186,7 @@
     void appState.speed;
     void appState.selectedStationId;
     void appState.originStationId;
+    void appState.waypointStationIds;
     void appState.destinationStationId;
     void appState.activeRoute;
     void appState.trackedTripIndex;
@@ -172,19 +196,15 @@
 
   function recomputeRoutes(clearSelectedOnRoute = false) {
     if (!planner || !network) return;
-    if (appState.originStationId === null || appState.destinationStationId === null) {
+    const stopIds = appState.validRouteStopIds;
+    if (stopIds.length < 2) {
       appState.routes = [];
       appState.activeRouteIndex = 0;
       appState.restorePreRouteLayers();
       return;
     }
     const hadRoute = appState.routes.length > 0;
-    const plans = planner.planRoutes(
-      appState.originStationId,
-      appState.destinationStationId,
-      activeTimetable,
-      appState.clockSec,
-    );
+    const plans = planner.planMultiStageRoutes(stopIds, activeTimetable, appState.clockSec);
     appState.routes = plans;
     appState.activeRouteIndex = 0;
     if (plans.length > 0) {
@@ -235,11 +255,138 @@
     recomputeRoutes(true);
   }
 
-  function handleSwap() {
-    const tmp = appState.originStationId;
-    appState.originStationId = appState.destinationStationId;
-    appState.destinationStationId = tmp;
+  function handleAddNextStopFromCard(id: number) {
+    appState.appendNextStop(id);
     recomputeRoutes(true);
+  }
+
+  function handleSetWaypoint(index: number, id: number | null) {
+    appState.setWaypointAt(index, id);
+    recomputeRoutes(true);
+  }
+
+  function handleAddNextStopSlot() {
+    appState.addNextStopSlot();
+    recomputeRoutes(false);
+  }
+
+  function handleRemoveWaypoint(index: number) {
+    appState.removeWaypointAt(index);
+    recomputeRoutes(false);
+  }
+
+  function handleSwap() {
+    appState.reverseRouteStops();
+    recomputeRoutes(true);
+  }
+
+  function captureRouteMapSnapshot(): RouteMapSnapshot | null {
+    const plan = appState.activeRoute;
+    if (!plan || !network || !renderer || !camera || !canvasEl || !simulator) return null;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const sid of plan.stationIds) {
+      const s = network.stations[sid];
+      if (!s) continue;
+      if (s.x < minX) minX = s.x;
+      if (s.x > maxX) maxX = s.x;
+      if (s.y < minY) minY = s.y;
+      if (s.y > maxY) maxY = s.y;
+    }
+    if (!Number.isFinite(minX)) return null;
+
+    // Fit an offscreen camera synchronously (leaves user's camera completely untouched!)
+    const snapCam = new CameraSpring(network.bounds.width, network.bounds.height);
+    snapCam.resize(camera.viewportW, camera.viewportH);
+    const padX = Math.max(48, Math.round(camera.viewportW * 0.1));
+    const padY = Math.max(56, Math.round(camera.viewportH * 0.14));
+    snapCam.fitBounds(minX, minY, maxX, maxY, { top: padY, right: padX, bottom: padY, left: padX });
+    snapCam.x = snapCam.targetX;
+    snapCam.y = snapCam.targetY;
+    snapCam.zoom = snapCam.targetZoom;
+
+    const nowSec = performance.now() * 0.001;
+    const renderParams = {
+      dt: 0,
+      timeSec: nowSec,
+      darkMode: appState.darkMode,
+      showGrid: appState.showGrid,
+      showIntervalTimes: appState.showIntervalTimes,
+      showLiveTrains: false,
+      selectedStationId: null,
+      activeRoute: plan,
+      trainBuffer: simulator.buffer,
+      trainCount: 0,
+      suburbanLabels: simulator.activeSuburbanLabels,
+    };
+
+    // Draw fitted route -> copy synchronously before WebGL buffer swap -> immediately restore user frame
+    renderer.render(snapCam, renderParams);
+    const copy = document.createElement('canvas');
+    copy.width = canvasEl.width;
+    copy.height = canvasEl.height;
+    const copyCtx = copy.getContext('2d');
+    if (copyCtx) {
+      copyCtx.drawImage(canvasEl, 0, 0);
+    }
+
+    // Restore live screen frame synchronously in the exact same JS turn (0 visual flicker)
+    renderer.render(camera, {
+      dt: 0,
+      timeSec: nowSec,
+      darkMode: appState.darkMode,
+      showGrid: appState.showGrid,
+      showIntervalTimes: appState.showIntervalTimes,
+      showLiveTrains: appState.showLiveTrains,
+      selectedStationId: appState.selectedStationId,
+      activeRoute: plan,
+      trainBuffer: simulator.buffer,
+      trainCount: activeTrainCount,
+      suburbanLabels: simulator.activeSuburbanLabels,
+    });
+    wakeRenderLoop?.();
+
+    if (!copyCtx) return null;
+
+    const dprX = copy.width / Math.max(1, snapCam.viewportW);
+    const dprY = copy.height / Math.max(1, snapCam.viewportH);
+    const stopIds =
+      plan.waypointIds && plan.waypointIds.length >= 2
+        ? plan.waypointIds
+        : [plan.originId, plan.destinationId];
+    const pins: RouteMapSnapshot['pins'] = [];
+    for (let idx = 0; idx < stopIds.length; idx++) {
+      const st = network.stations[stopIds[idx]];
+      if (!st) continue;
+      const isFirst = idx === 0;
+      const isLast = idx === stopIds.length - 1;
+      pins.push({
+        x: snapCam.worldToScreenX(st.x) * dprX,
+        y: snapCam.worldToScreenY(st.y) * dprY,
+        kind: isFirst ? 'origin' : isLast ? 'dest' : 'waypoint',
+        label: isFirst ? '起点' : isLast ? '终点' : `经${idx}`,
+      });
+    }
+    return { canvas: copy, pins };
+  }
+
+  async function handleExportRouteScreenshot(): Promise<void> {
+    const plan = appState.activeRoute;
+    if (!plan || !network) return;
+    const mapSnapshot = captureRouteMapSnapshot();
+    const { exportRouteScreenshot } = await import('./core/routeExport');
+    await exportRouteScreenshot({
+      plan,
+      net: network,
+      lineMap,
+      calendar: appState.calendar,
+      departClockSec: appState.clockSec,
+      darkMode: appState.darkMode,
+      mapSnapshot,
+    });
   }
 
   function handleChangeRouteTime(sec: number) {
@@ -774,15 +921,27 @@
   <!-- 100% Pure WebGL2 120fps Canvas (0 SVG DOM nodes, World-Space Moving Grid + BMG1 Meshes + Live Trains) -->
   <canvas bind:this={canvasEl} class="map-canvas"></canvas>
 
-  <!-- Crisp M3 Expressive Origin (起点) / Destination (终点) Capsule Tags (0-GC imperative sync) -->
+  <!-- Crisp M3 Expressive Origin (起点) / Waypoint (途经) / Destination (终点) Capsule Tags -->
   <RouteEndpointPins
     bind:this={routePinsRef}
     {originStation}
+    waypoints={waypointStations}
     {destStation}
     onMountSync={() => {
       if (camera) routePinsRef?.sync(camera);
     }}
   />
+
+  <!-- Silent GitHub Pages Update Toast (non-blocking; appears only when newer app or data is cached) -->
+  {#if pwaInstall.updateAvailable}
+    <div class="update-toast" role="status" aria-live="polite">
+      <span>{pwaInstall.updateKind === 'data' ? '发现新版路网/时刻表数据' : '发现新版时间图应用'}</span>
+      <button class="update-apply-btn" onclick={() => pwaInstall.applyUpdate()}>刷新更新</button>
+      <button class="update-close-btn" onclick={() => pwaInstall.dismissUpdate()} aria-label="忽略提示">
+        <Icon name="close" size={14} />
+      </button>
+    </div>
+  {/if}
 
   <!-- Authentic Original Compass Rose (OCG 108 指北针 extracted directly from BJMINI.ai) -->
   {#if appState.showDecorations}
@@ -827,8 +986,8 @@
   </div>
 
   <!-- Live Tracked Train M3 Pill with Express Pass-Through & Horizontal Timeline Axis -->
-  {#if trackedTrainInfo && network}
-    <TrainTrackerPill
+  {#if trackedTrainInfo && network && TrainTrackerPillComp}
+    <TrainTrackerPillComp
       info={trackedTrainInfo}
       net={network}
       {lineMap}
@@ -846,26 +1005,36 @@
   {/if}
 
   {#if network}
-    <SearchRoutePanel
-      net={network}
-      {lineMap}
-      onSelectOrigin={handleSetOrigin}
-      onSelectDest={handleSetDest}
-      onSwap={handleSwap}
-      onSelectRoute={(idx) => (appState.activeRouteIndex = idx)}
-      onTrackTrip={handleTrackTrip}
-      onFocusStation={(id) => focusStation(id)}
-      onChangeRouteTime={handleChangeRouteTime}
-      onResetNow={handleResetRouteNow}
-    />
+    {#if SearchRoutePanelComp}
+      <SearchRoutePanelComp
+        net={network}
+        {lineMap}
+        onSelectOrigin={handleSetOrigin}
+        onSelectDest={handleSetDest}
+        onSelectWaypoint={handleSetWaypoint}
+        onAddNextStopSlot={handleAddNextStopSlot}
+        onRemoveWaypoint={handleRemoveWaypoint}
+        onSwap={handleSwap}
+        onSelectRoute={(idx) => (appState.activeRouteIndex = idx)}
+        onTrackTrip={handleTrackTrip}
+        onFocusStation={(id) => focusStation(id)}
+        onChangeRouteTime={handleChangeRouteTime}
+        onResetNow={handleResetRouteNow}
+        onExportScreenshot={handleExportRouteScreenshot}
+      />
+    {/if}
 
-    <StationCard
-      station={selectedStation}
-      {lineMap}
-      onSetOrigin={handleSetOrigin}
-      onSetDest={handleSetDest}
-      onOpenTimetable={(id, lc) => handleOpenTimetable(id, lc)}
-    />
+    {#if StationCardComp}
+      <StationCardComp
+        station={selectedStation}
+        {lineMap}
+        canAddNextStop={appState.originStationId !== null && appState.destinationStationId !== null}
+        onSetOrigin={handleSetOrigin}
+        onSetDest={handleSetDest}
+        onAddNextStop={handleAddNextStopFromCard}
+        onOpenTimetable={(id, lc) => handleOpenTimetable(id, lc)}
+      />
+    {/if}
 
     {#if LayerDrawerComp}
       <LayerDrawerComp />
@@ -958,7 +1127,57 @@
     font-weight: 600;
   }
 
+  .update-toast {
+    position: fixed;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 65;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px 6px 14px;
+    border-radius: 999px;
+    background: rgba(11, 23, 59, 0.94);
+    color: #eef3ff;
+    border: 1px solid rgba(173, 198, 255, 0.28);
+    box-shadow: 0 10px 28px rgba(5, 10, 30, 0.32);
+    backdrop-filter: blur(14px);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .update-apply-btn {
+    border: 0;
+    border-radius: 999px;
+    padding: 5px 11px;
+    background: #d8e5ff;
+    color: #0b173b;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .update-close-btn {
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    color: #dbeafe;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
   @media (max-width: 767px) {
+    .update-toast {
+      top: max(62px, calc(env(safe-area-inset-top, 0px) + 56px));
+      font-size: 12px;
+    }
+
     .compass-badge {
       display: none;
     }

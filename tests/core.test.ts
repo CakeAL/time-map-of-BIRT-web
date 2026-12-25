@@ -593,5 +593,24 @@ describe('Beijing Rail Time Map core invariants', () => {
         expect(leg.stops[leg.stops.length - 1].arrivalSec).toBe(leg.arriveSec);
       }
     }
+
+    // Multi-stage itinerary: A -> B -> C -> D chains real timetable arrival clocks across stages
+    const chaoyangmen = net.stations.find((s) => s.name === '朝阳门')!;
+    const gongti = net.stations.find((s) => s.name === '工人体育场')!;
+    const sanlitun = net.stations.find((s) => s.name === '团结湖')!;
+    const multiPlans = planner.planMultiStageRoutes(
+      [chaoyangmen.id, gongti.id, sanlitun.id, guomao.id],
+      weekdayTt,
+      13 * 3600 + 48 * 60,
+    );
+    expect(multiPlans.length).toBeGreaterThan(0);
+    const mp = multiPlans[0];
+    expect(mp.stages?.length).toBe(3);
+    expect(mp.waypointIds).toEqual([chaoyangmen.id, gongti.id, sanlitun.id, guomao.id]);
+    expect(mp.fareParts.length).toBe(3);
+    expect(mp.fareYuan).toBe(mp.fareParts.reduce((s, p) => s + p.yuan, 0));
+    expect(mp.stages![1].departClockSec).toBeGreaterThanOrEqual(mp.stages![0].departClockSec);
+    expect(mp.stages![2].departClockSec).toBeGreaterThanOrEqual(mp.stages![1].departClockSec);
+    expect(mp.totalDurationSec).toBe(mp.stages!.reduce((s, st) => s + st.durationSec, 0));
   });
 });

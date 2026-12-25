@@ -53,6 +53,8 @@ export class AppStateStore {
   // === Selection, Route Planning & Tracking ===
   selectedStationId = $state<number | null>(null);
   originStationId = $state<number | null>(null);
+  /** Intermediate waypoints between origin and destination for A -> B -> C -> D trips */
+  waypointStationIds = $state<(number | null)[]>([]);
   destinationStationId = $state<number | null>(null);
   routes = $state<RoutePlan[]>([]);
   activeRouteIndex = $state(0);
@@ -70,6 +72,71 @@ export class AppStateStore {
 
   get activeRoute(): RoutePlan | null {
     return this.routes[this.activeRouteIndex] ?? null;
+  }
+
+  /** Valid ordered stop IDs for routing (filters nulls and consecutive duplicates) */
+  get validRouteStopIds(): number[] {
+    const raw: Array<number | null> = [
+      this.originStationId,
+      ...this.waypointStationIds,
+      this.destinationStationId,
+    ];
+    const out: number[] = [];
+    for (const id of raw) {
+      if (id === null) continue;
+      if (out.length === 0 || out[out.length - 1] !== id) {
+        out.push(id);
+      }
+    }
+    return out;
+  }
+
+  /** Push current destination into waypoints and open a fresh destination slot (max 8 waypoints) */
+  addNextStopSlot(): boolean {
+    if (this.waypointStationIds.length >= 8) return false;
+    if (this.destinationStationId !== null) {
+      this.waypointStationIds = [...this.waypointStationIds, this.destinationStationId];
+      this.destinationStationId = null;
+    } else {
+      this.waypointStationIds = [...this.waypointStationIds, null];
+    }
+    return true;
+  }
+
+  /** Append a chosen station as the next stop in an ongoing A -> B -> C itinerary */
+  appendNextStop(stationId: number): void {
+    if (this.originStationId === null) {
+      this.originStationId = stationId;
+      return;
+    }
+    if (this.destinationStationId === null) {
+      this.destinationStationId = stationId;
+      return;
+    }
+    if (this.destinationStationId === stationId) return;
+    if (this.waypointStationIds.length < 8) {
+      this.waypointStationIds = [...this.waypointStationIds, this.destinationStationId];
+    }
+    this.destinationStationId = stationId;
+  }
+
+  setWaypointAt(index: number, stationId: number | null): void {
+    if (index < 0 || index >= this.waypointStationIds.length) return;
+    const next = [...this.waypointStationIds];
+    next[index] = stationId;
+    this.waypointStationIds = next;
+  }
+
+  removeWaypointAt(index: number): void {
+    if (index < 0 || index >= this.waypointStationIds.length) return;
+    this.waypointStationIds = this.waypointStationIds.filter((_, i) => i !== index);
+  }
+
+  reverseRouteStops(): void {
+    const all = [this.originStationId, ...this.waypointStationIds, this.destinationStationId].reverse();
+    this.originStationId = all[0] ?? null;
+    this.destinationStationId = all[all.length - 1] ?? null;
+    this.waypointStationIds = all.slice(1, -1);
   }
 
   /** Strict mutual exclusion: enabling Interval Times turns off Live Trains */
@@ -150,6 +217,7 @@ export class AppStateStore {
 
   clearRoute(): void {
     this.originStationId = null;
+    this.waypointStationIds = [];
     this.destinationStationId = null;
     this.routes = [];
     this.activeRouteIndex = 0;

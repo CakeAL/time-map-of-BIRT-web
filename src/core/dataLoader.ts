@@ -1,3 +1,4 @@
+import { fetchCachedAsset } from './cachedAsset';
 import type {
   CalendarType,
   CompiledPattern,
@@ -7,91 +8,8 @@ import type {
   TimetableDataset,
 } from './types';
 
-const DATA_CACHE_VERSION = 'v2.4.2612.10';
-const IDB_NAME = `birt-time-map-cache-${DATA_CACHE_VERSION}`;
-const IDB_STORE = 'blobs';
-
-// Automatically purge legacy IndexedDB caches so stale timetable IDs or missing layovers never shadow new data
-if (typeof indexedDB !== 'undefined') {
-  for (const oldName of [
-    'birt-time-map-cache-v1',
-    'birt-time-map-cache-v2.4.2612.5',
-    'birt-time-map-cache-v2.4.2612.6',
-    'birt-time-map-cache-v2.4.2612.7',
-    'birt-time-map-cache-v2.4.2612.8',
-    'birt-time-map-cache-v2.4.2612.9',
-  ]) {
-    try {
-      indexedDB.deleteDatabase(oldName);
-    } catch {
-      // Ignore storage quota / private mode restrictions
-    }
-  }
-}
-
-function openCacheDb(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.open(IDB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(IDB_STORE)) {
-          db.createObjectStore(IDB_STORE);
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-async function readCachedBuffer(key: string): Promise<ArrayBuffer | null> {
-  const db = await openCacheDb();
-  if (!db) return null;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const req = tx.objectStore(IDB_STORE).get(key);
-      req.onsuccess = () => resolve((req.result as ArrayBuffer | undefined) ?? null);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-async function writeCachedBuffer(key: string, buf: ArrayBuffer): Promise<void> {
-  const db = await openCacheDb();
-  if (!db) return;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(buf, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
-    }
-  });
-}
-
-async function fetchMaybeGzipped(url: string): Promise<ArrayBuffer> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
-  const buf = await res.arrayBuffer();
-  const head = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
-  if (head[0] === 0x1f && head[1] === 0x8b && typeof DecompressionStream !== 'undefined') {
-    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return await new Response(stream).arrayBuffer();
-  }
-  return buf;
-}
-
 export async function loadNetworkData(): Promise<NetworkData> {
-  const buf = await fetchMaybeGzipped(`./data/network.json.gz?v=${DATA_CACHE_VERSION}`);
+  const buf = await fetchCachedAsset('./data/network.json.gz');
   return JSON.parse(new TextDecoder().decode(buf)) as NetworkData;
 }
 
@@ -332,14 +250,7 @@ export function decodeTimetableBinary(
 
 export async function loadTimetableDataset(
   calendar: CalendarType,
-  versionKey = DATA_CACHE_VERSION,
 ): Promise<TimetableDataset> {
-  const cacheKey = `tt_${calendar}_${versionKey}`;
-  let buf = await readCachedBuffer(cacheKey);
-  if (!buf) {
-    buf = await fetchMaybeGzipped(`./data/timetable_${calendar}.bin.gz?v=${versionKey}`);
-    // Fire-and-forget cache write
-    void writeCachedBuffer(cacheKey, buf);
-  }
+  const buf = await fetchCachedAsset(`./data/timetable_${calendar}.bin.gz`);
   return decodeTimetableBinary(buf, calendar);
 }

@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { appState } from '../core/layerStore.svelte';
   import type {
     LineInfo,
     NetworkData,
     RouteLegSummary,
     RouteSegmentDetail,
+    RouteStageSummary,
     StationInfo,
   } from '../core/types';
   import {
@@ -29,12 +30,16 @@
     lineMap: Map<string, LineInfo>;
     onSelectOrigin: (id: number) => void;
     onSelectDest: (id: number) => void;
+    onSelectWaypoint: (index: number, id: number | null) => void;
+    onAddNextStopSlot: () => void;
+    onRemoveWaypoint: (index: number) => void;
     onSwap: () => void;
     onSelectRoute: (idx: number) => void;
     onTrackTrip: (tripIdx: number, departSec?: number) => void;
     onFocusStation: (id: number) => void;
     onChangeRouteTime: (sec: number) => void;
     onResetNow: () => void;
+    onExportScreenshot: () => Promise<void>;
   }
 
   let {
@@ -42,12 +47,16 @@
     lineMap,
     onSelectOrigin,
     onSelectDest,
+    onSelectWaypoint,
+    onAddNextStopSlot,
+    onRemoveWaypoint,
     onSwap,
     onSelectRoute,
     onTrackTrip,
     onFocusStation,
     onChangeRouteTime,
     onResetNow,
+    onExportScreenshot,
   }: Props = $props();
 
   const departHHMM = $derived.by(() => {
@@ -71,10 +80,44 @@
     onResetNow();
   }
 
-  let activeInput = $state<'origin' | 'dest' | null>(null);
+  type ActiveInputSlot =
+    | { kind: 'origin' }
+    | { kind: 'dest' }
+    | { kind: 'waypoint'; index: number }
+    | null;
+
+  let activeInput = $state<ActiveInputSlot>(null);
   let originQuery = $state('');
+  let waypointQueries = $state<string[]>([]);
   let destQuery = $state('');
+  let destInputEl = $state<HTMLInputElement | null>(null);
   let expandedLegs = $state<Record<number, boolean>>({});
+  let exportState = $state<'idle' | 'busy' | 'done'>('idle');
+  let exportResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async function handleExportClick() {
+    if (exportState === 'busy') return;
+    exportState = 'busy';
+    try {
+      await onExportScreenshot();
+      exportState = 'done';
+      if (exportResetTimer) clearTimeout(exportResetTimer);
+      exportResetTimer = setTimeout(() => {
+        exportState = 'idle';
+        exportResetTimer = null;
+      }, 2200);
+    } catch (err) {
+      console.error('Export route screenshot failed:', err);
+      exportState = 'idle';
+    }
+  }
+
+  async function handleAddNextStopClick() {
+    onAddNextStopSlot();
+    await tick();
+    activeInput = { kind: 'dest' };
+    destInputEl?.focus();
+  }
 
   // Reset expanded legs when active route changes
   $effect(() => {
@@ -94,13 +137,23 @@
   let isDraggingSheet = $state(false);
   let resetHeightTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // Always sync input text cleanly whenever origin/destination IDs change externally (e.g. clicking map stations!)
+  // Always sync input text cleanly whenever origin/waypoint/destination IDs change externally
   // Use untrack for activeInput so focusing/typing in the input never retriggers this effect and clears focus state.
   $effect(() => {
     const oid = appState.originStationId;
     originQuery = oid !== null ? (net.stations[oid]?.name ?? '') : '';
     untrack(() => {
-      if (activeInput === 'origin') activeInput = null;
+      if (activeInput?.kind === 'origin') activeInput = null;
+    });
+  });
+
+  $effect(() => {
+    const wps = appState.waypointStationIds;
+    waypointQueries = wps.map((id) => (id !== null ? (net.stations[id]?.name ?? '') : ''));
+    untrack(() => {
+      if (activeInput?.kind === 'waypoint' && activeInput.index >= wps.length) {
+        activeInput = null;
+      }
     });
   });
 
@@ -108,7 +161,7 @@
     const did = appState.destinationStationId;
     destQuery = did !== null ? (net.stations[did]?.name ?? '') : '';
     untrack(() => {
-      if (activeInput === 'dest') activeInput = null;
+      if (activeInput?.kind === 'dest' && did !== null) activeInput = null;
     });
   });
 
@@ -121,9 +174,15 @@
   const m3Style = $derived(buildM3StyleVars(primaryRouteColor, appState.darkMode));
 
   const filteredStations = $derived.by(() => {
-    const q = (activeInput === 'origin' ? originQuery : activeInput === 'dest' ? destQuery : '')
-      .trim()
-      .toLowerCase();
+    const raw =
+      activeInput?.kind === 'origin'
+        ? originQuery
+        : activeInput?.kind === 'dest'
+          ? destQuery
+          : activeInput?.kind === 'waypoint'
+            ? (waypointQueries[activeInput.index] ?? '')
+            : '';
+    const q = raw.trim().toLowerCase();
     if (!q || !activeInput) return [] as StationInfo[];
     const matches: StationInfo[] = [];
     for (const s of net.stations) {
@@ -139,8 +198,14 @@
     return matches;
   });
 
-  // Precompute clean timeline steps (no {@const} needed -> 0 Svelte 5 warnings!)
+  // Precompute clean timeline steps (including multi-stage headers when A -> B -> C -> D!)
   type TimelineItem =
+    | {
+        kind: 'stage';
+        stage: RouteStageSummary;
+        fromName: string;
+        toName: string;
+      }
     | { kind: 'transfer'; seg: RouteSegmentDetail; stationName: string; mins: number }
     | {
         kind: 'leg';
@@ -156,9 +221,25 @@
     const plan = appState.activeRoute;
     if (!plan) return [];
     const items: TimelineItem[] = [];
+    const hasStages = Boolean(plan.stages && plan.stages.length > 1);
+    const stageBySegStart = new Map<number, RouteStageSummary>();
+    if (hasStages && plan.stages) {
+      for (const st of plan.stages) stageBySegStart.set(st.segStart, st);
+    }
+
     let legIdx = 0;
     let i = 0;
     while (i < plan.segments.length) {
+      const stageHead = stageBySegStart.get(i);
+      if (stageHead) {
+        items.push({
+          kind: 'stage',
+          stage: stageHead,
+          fromName: net.stations[stageHead.fromStationId]?.name ?? '',
+          toName: net.stations[stageHead.toStationId]?.name ?? '',
+        });
+      }
+
       const seg = plan.segments[i];
       if (seg.kind === 'transfer') {
         items.push({
@@ -171,8 +252,12 @@
       } else {
         const lineCode = seg.lineCode;
         const tripIndex = seg.tripIndex;
+        const stageLimit =
+          hasStages && plan.stages
+            ? (plan.stages.find((s) => i >= s.segStart && i < s.segEnd)?.segEnd ?? plan.segments.length)
+            : plan.segments.length;
         while (
-          i < plan.segments.length &&
+          i < stageLimit &&
           plan.segments[i].kind === 'ride' &&
           (plan.segments[i].lineCode === lineCode ||
             (tripIndex !== undefined && plan.segments[i].tripIndex === tripIndex))
@@ -201,12 +286,16 @@
   });
 
   function pickStation(st: StationInfo) {
-    if (activeInput === 'origin') {
+    if (activeInput?.kind === 'origin') {
       originQuery = st.name;
       onSelectOrigin(st.id);
-    } else if (activeInput === 'dest') {
+    } else if (activeInput?.kind === 'dest') {
       destQuery = st.name;
       onSelectDest(st.id);
+    } else if (activeInput?.kind === 'waypoint') {
+      const idx = activeInput.index;
+      waypointQueries = waypointQueries.map((v, k) => (k === idx ? st.name : v));
+      onSelectWaypoint(idx, st.id);
     }
     activeInput = null;
   }
@@ -298,33 +387,76 @@
   <div class="panel-scroll">
   <div class="search-box">
     <div class="inputs-col">
-      <div class={['field', { focused: activeInput === 'origin' }]}>
+      <div class={['field', { focused: activeInput?.kind === 'origin' }]}>
         <span class="dot origin"></span>
         <input
           type="text"
           placeholder="输入起点站（或点击地图站点）"
           bind:value={originQuery}
-          onfocus={() => (activeInput = 'origin')}
-          oninput={() => (activeInput = 'origin')}
+          onfocus={() => (activeInput = { kind: 'origin' })}
+          oninput={() => (activeInput = { kind: 'origin' })}
           onkeydown={(e) => {
             if (e.key === 'Escape') activeInput = null;
-            else if (e.key === 'Enter' && activeInput === 'origin' && filteredStations.length > 0) {
+            else if (e.key === 'Enter' && activeInput?.kind === 'origin' && filteredStations.length > 0) {
               pickStation(filteredStations[0]);
             }
           }}
         />
       </div>
-      <div class={['field', { focused: activeInput === 'dest' }]}>
+
+      {#each appState.waypointStationIds as _wpId, wIdx (wIdx)}
+        <div
+          class={[
+            'field waypoint-field',
+            { focused: activeInput?.kind === 'waypoint' && activeInput.index === wIdx },
+          ]}
+        >
+          <span class="wp-badge tabular-nums">{wIdx + 1}</span>
+          <input
+            type="text"
+            placeholder={`输入途经站 ${wIdx + 1}`}
+            value={waypointQueries[wIdx] ?? ''}
+            onfocus={() => (activeInput = { kind: 'waypoint', index: wIdx })}
+            oninput={(e) => {
+              const val = (e.currentTarget as HTMLInputElement).value;
+              waypointQueries = waypointQueries.map((v, k) => (k === wIdx ? val : v));
+              activeInput = { kind: 'waypoint', index: wIdx };
+            }}
+            onkeydown={(e) => {
+              if (e.key === 'Escape') activeInput = null;
+              else if (
+                e.key === 'Enter' &&
+                activeInput?.kind === 'waypoint' &&
+                activeInput.index === wIdx &&
+                filteredStations.length > 0
+              ) {
+                pickStation(filteredStations[0]);
+              }
+            }}
+          />
+          <button
+            class="wp-remove-btn"
+            onclick={() => onRemoveWaypoint(wIdx)}
+            title={`移除途经站 ${wIdx + 1}`}
+            aria-label={`移除途经站 ${wIdx + 1}`}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      {/each}
+
+      <div class={['field', { focused: activeInput?.kind === 'dest' }]}>
         <span class="dot dest"></span>
         <input
+          bind:this={destInputEl}
           type="text"
-          placeholder="输入终点站"
+          placeholder={appState.waypointStationIds.length > 0 ? '输入下一站 / 终点站' : '输入终点站'}
           bind:value={destQuery}
-          onfocus={() => (activeInput = 'dest')}
-          oninput={() => (activeInput = 'dest')}
+          onfocus={() => (activeInput = { kind: 'dest' })}
+          oninput={() => (activeInput = { kind: 'dest' })}
           onkeydown={(e) => {
             if (e.key === 'Escape') activeInput = null;
-            else if (e.key === 'Enter' && activeInput === 'dest' && filteredStations.length > 0) {
+            else if (e.key === 'Enter' && activeInput?.kind === 'dest' && filteredStations.length > 0) {
               pickStation(filteredStations[0]);
             }
           }}
@@ -332,10 +464,15 @@
       </div>
     </div>
     <div class="swap-col">
-      <button class="round-btn" onclick={onSwap} title="互换起终点" aria-label="互换起终点">
+      <button
+        class="round-btn"
+        onclick={onSwap}
+        title={appState.waypointStationIds.length > 0 ? '反转全程顺序' : '互换起终点'}
+        aria-label={appState.waypointStationIds.length > 0 ? '反转全程顺序' : '互换起终点'}
+      >
         <Icon name="swap" size={18} />
       </button>
-      {#if appState.originStationId !== null || appState.destinationStationId !== null}
+      {#if appState.originStationId !== null || appState.destinationStationId !== null || appState.waypointStationIds.length > 0}
         <button
           class="round-btn clear"
           onclick={() => appState.clearRoute()}
@@ -347,6 +484,39 @@
       {/if}
     </div>
   </div>
+
+  <!-- Multi-stop & Screenshot Export Utility Strip -->
+  {#if appState.originStationId !== null || appState.destinationStationId !== null}
+    <div class="route-quick-bar">
+      <button
+        class="quick-pill"
+        onclick={handleAddNextStopClick}
+        disabled={appState.waypointStationIds.length >= 8}
+        title="继续添加下一站，规划 A → B → C → D 多段路程"
+      >
+        <Icon name="add" size={15} />
+        <span>添加下一站</span>
+      </button>
+
+      {#if appState.activeRoute}
+        <button
+          class={['quick-pill export', { done: exportState === 'done' }]}
+          onclick={handleExportClick}
+          disabled={exportState === 'busy'}
+          title="导出含矢量路线图与完整行程的高清长截图 PNG"
+        >
+          <Icon name={exportState === 'done' ? 'check' : 'download'} size={15} />
+          <span>
+            {exportState === 'busy'
+              ? '生成中…'
+              : exportState === 'done'
+                ? '已保存截图'
+                : '下载路线截图'}
+          </span>
+        </button>
+      {/if}
+    </div>
+  {/if}
 
   <!-- Departure Time (当前 + persistent 此刻 reset button) & Weekday/Weekend Selector -->
   <div class="depart-controls">
@@ -470,7 +640,17 @@
     {#if timelineItems.length > 0}
       <div class="route-detail">
         {#each timelineItems as item, idx (idx)}
-          {#if item.kind === 'transfer'}
+          {#if item.kind === 'stage'}
+            <div class="stage-banner">
+              <div class="stage-title">
+                <span class="stage-num tabular-nums">第 {item.stage.index + 1} 程</span>
+                <strong>{item.fromName} → {item.toName}</strong>
+              </div>
+              <span class="stage-meta tabular-nums">
+                {formatDurationMin(item.stage.durationSec)} · ¥{item.stage.fareYuan} · {formatClockHM(item.stage.departClockSec)}–{formatClockHM(item.stage.arriveClockSec)}
+              </span>
+            </div>
+          {:else if item.kind === 'transfer'}
             <div
               class={[
                 'xfer-row',
@@ -770,6 +950,131 @@
 
   .dot.dest {
     background: #dc2626;
+  }
+
+  .wp-badge {
+    width: 17px;
+    height: 17px;
+    border-radius: 999px;
+    background: #d97706;
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .waypoint-field {
+    padding-right: 8px;
+  }
+
+  .wp-remove-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    border: 0;
+    background: transparent;
+    color: var(--md-on-surface-variant);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 150ms, color 150ms;
+  }
+
+  .wp-remove-btn:hover {
+    background: rgba(220, 38, 38, 0.12);
+    color: #dc2626;
+  }
+
+  .route-quick-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .quick-pill {
+    flex: 1;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px dashed var(--md-outline-variant);
+    background: var(--md-surface-low);
+    color: var(--md-on-surface);
+    font-size: 11.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 160ms, border-color 160ms, transform 120ms;
+  }
+
+  .quick-pill:hover:not(:disabled) {
+    background: var(--md-secondary-container);
+    border-style: solid;
+    border-color: var(--md-primary);
+  }
+
+  .quick-pill:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .quick-pill:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+
+  .quick-pill.export {
+    border-style: solid;
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+    border-color: transparent;
+  }
+
+  .quick-pill.export.done {
+    background: #16a34a;
+    color: #ffffff;
+  }
+
+  .stage-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 7px 11px;
+    border-radius: 13px;
+    background: color-mix(in srgb, var(--md-primary) 12%, var(--md-surface-low));
+    border: 1px solid color-mix(in srgb, var(--md-primary) 24%, transparent);
+  }
+
+  .stage-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--md-on-surface);
+  }
+
+  .stage-num {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--md-primary);
+    color: var(--md-on-primary);
+    font-size: 10.5px;
+    font-weight: 800;
+    flex-shrink: 0;
+  }
+
+  .stage-meta {
+    font-size: 11px;
+    color: var(--md-on-surface-variant);
+    padding-left: 2px;
   }
 
   .swap-col {

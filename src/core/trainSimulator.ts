@@ -96,6 +96,15 @@ function segmentEase(u: number, skipFrom: boolean, skipTo: boolean): number {
   return easeInOutCubic(u);
 }
 
+interface PatternRuntimeCache {
+  edges: Array<{ geom: EdgeRuntimeGeom; reversed: boolean } | null>;
+  lightRgb: [number, number, number];
+  darkRgb: [number, number, number];
+  colorHex: string;
+  darkColorHex: string;
+  isSuburban: boolean;
+}
+
 /**
  * Zero-GC SOA real-time train simulator.
  * Strictly parks trains at station coordinates when virtual clock matches timetable arrival/departure.
@@ -113,6 +122,7 @@ export class TrainSimulator {
   private readonly lineDarkRgb = new Map<string, [number, number, number]>();
   private readonly lineHexMap = new Map<string, { light: string; dark: string }>();
   private readonly edgeLookup: Map<string, { geom: EdgeRuntimeGeom; reversed: boolean }>;
+  private readonly patternCacheByTt = new WeakMap<TimetableDataset, PatternRuntimeCache[]>();
 
   // Scratch output to avoid heap allocation during sampleEdge
   private outX = 0;
@@ -137,13 +147,51 @@ export class TrainSimulator {
     }
   }
 
-  private sampleSegment(
-    lineCode: string,
+  /** Pre-bind every pattern's segment edge refs & RGB colors once (<0.3ms) so the rAF loop does 0 string/Map/closure work */
+  private getPatternCache(tt: TimetableDataset): PatternRuntimeCache[] {
+    const existing = this.patternCacheByTt.get(tt);
+    if (existing) return existing;
+
+    const fallbackRgb: [number, number, number] = [0.2, 0.4, 0.8];
+    const cache: PatternRuntimeCache[] = new Array(tt.patterns.length);
+    for (let p = 0; p < tt.patterns.length; p++) {
+      const pat = tt.patterns[p];
+      const stIds = pat.stationIds;
+      const segCount = Math.max(0, stIds.length - 1);
+      const edges: Array<{ geom: EdgeRuntimeGeom; reversed: boolean } | null> = new Array(segCount);
+      const splitIdx =
+        pat.isThrough && pat.throughSplitIdx !== undefined && pat.throughLineCode
+          ? pat.throughSplitIdx
+          : -1;
+      for (let s = 0; s < segCount; s++) {
+        const segLine = splitIdx >= 0 && s >= splitIdx ? pat.throughLineCode! : pat.lineCode;
+        edges[s] = this.edgeLookup.get(`${segLine}|${stIds[s]}|${stIds[s + 1]}`) ?? null;
+      }
+      const bodyColorLineCode =
+        pat.isThrough && (pat.lineCode === 'M25' || pat.throughLineCode === 'M25')
+          ? 'M25'
+          : pat.lineCode;
+      const hx = this.lineHexMap.get(pat.lineCode);
+      cache[p] = {
+        edges,
+        lightRgb: this.lineLightRgb.get(bodyColorLineCode) ?? fallbackRgb,
+        darkRgb: this.lineDarkRgb.get(bodyColorLineCode) ?? fallbackRgb,
+        colorHex: hx?.light ?? '#3B3B82',
+        darkColorHex: hx?.dark ?? '#6D6DC4',
+        isSuburban: pat.lineCode.startsWith('SR_'),
+      };
+    }
+
+    this.patternCacheByTt.set(tt, cache);
+    return cache;
+  }
+
+  private sampleCachedSegment(
+    hit: { geom: EdgeRuntimeGeom; reversed: boolean } | null,
     fromId: number,
     toId: number,
     progress01: number,
   ): void {
-    const hit = this.edgeLookup.get(`${lineCode}|${fromId}|${toId}`);
     if (!hit) {
       const x0 = this.stationX[fromId];
       const y0 = this.stationY[fromId];
@@ -185,6 +233,16 @@ export class TrainSimulator {
     this.outAngle = Math.atan2(dy, dx);
   }
 
+  private sampleSegment(
+    lineCode: string,
+    fromId: number,
+    toId: number,
+    progress01: number,
+  ): void {
+    const hit = this.edgeLookup.get(`${lineCode}|${fromId}|${toId}`) ?? null;
+    this.sampleCachedSegment(hit, fromId, toId, progress01);
+  }
+
   /**
    * Update SOA GPU train instance buffer at `clockSec` (in [0, 86400)).
    * Allocates zero objects in the hot loop.
@@ -199,6 +257,7 @@ export class TrainSimulator {
     onlyShowRouteTrains = false,
   ): number {
     const patterns = tt.patterns;
+    const patCache = this.getPatternCache(tt);
     const starts = tt.tripStartSec;
     const ends = tt.tripEndSec;
     const patIds = tt.tripPatternId;
@@ -207,7 +266,6 @@ export class TrainSimulator {
     const tripCount = tt.tripCount;
     const buf = this.buffer;
     const ids = this.activeTripIds;
-    const rgbMap = darkMode ? this.lineDarkRgb : this.lineLightRgb;
 
     let count = 0;
     this.activeSuburbanLabels.length = 0;
@@ -233,7 +291,9 @@ export class TrainSimulator {
         const startSec = starts[i];
         if (startSec > tNow + dwellHalfSec) break;
         const endSec = ends[i];
-        const pat = patterns[patIds[i]];
+        const pid = patIds[i];
+        const pat = patterns[pid];
+        const pc = patCache[pid];
         if (onlyShowRouteTrains && routeTripIndices && routeTripIndices.size > 0) {
           if (!routeTripIndices.has(i) && trackedTripIndex !== i) continue;
         }
@@ -243,33 +303,26 @@ export class TrainSimulator {
         } else {
           if (endSec + dwellHalfSec < tNow) continue;
         }
-        if (!showSuburban && pat.lineCode.startsWith('SR_')) continue;
+        if (!showSuburban && pc.isSuburban) continue;
 
         const stIds = pat.stationIds;
         const stLen = stIds.length;
         const off = stopOffs[i];
+        const patEdges = pc.edges;
 
         // Locate segment via binary search in stopRelSec
         const relNow = tNow - startSec;
         let isStopped = false;
         let fromSt = stIds[0];
         let toSt = stIds[1];
-        let segIdx = 0;
-        const splitIdx =
-          pat.isThrough && pat.throughSplitIdx !== undefined && pat.throughLineCode
-            ? pat.throughSplitIdx
-            : -1;
-        const lineForSeg = (idx: number) =>
-          splitIdx >= 0 && idx >= splitIdx ? pat.throughLineCode! : pat.lineCode;
 
         if (relNow <= 0) {
           isStopped = true;
-          segIdx = 0;
-          this.sampleSegment(lineForSeg(0), stIds[0], stIds[1], 0);
+          this.sampleCachedSegment(patEdges[0] ?? null, stIds[0], stIds[1], 0);
         } else if (relNow >= relSecs[off + stLen - 1]) {
           isStopped = true;
-          segIdx = stLen - 2;
-          this.sampleSegment(lineForSeg(segIdx), stIds[stLen - 2], stIds[stLen - 1], 1);
+          const lastSeg = stLen - 2;
+          this.sampleCachedSegment(patEdges[lastSeg] ?? null, stIds[lastSeg], stIds[stLen - 1], 1);
         } else {
           let sLo = 0;
           let sHi = stLen - 1;
@@ -278,8 +331,6 @@ export class TrainSimulator {
             if (relSecs[off + sMid] <= relNow) sLo = sMid;
             else sHi = sMid;
           }
-          segIdx = sLo;
-          const segLine = lineForSeg(sLo);
           const t0 = relSecs[off + sLo];
           const t1 = relSecs[off + sHi];
           fromSt = stIds[sLo];
@@ -300,27 +351,22 @@ export class TrainSimulator {
               ? Math.max(0, Math.min(extraToMin * 60, segDur - 120))
               : Math.min(10, segDur * 0.11);
 
+          const cachedHit = patEdges[sLo] ?? null;
           if (dwellFrom > 0 && relNow - t0 <= dwellFrom) {
             isStopped = true;
-            this.sampleSegment(segLine, fromSt, toSt, 0);
+            this.sampleCachedSegment(cachedHit, fromSt, toSt, 0);
           } else if (dwellTo > 0 && t1 - relNow <= dwellTo) {
             isStopped = true;
-            this.sampleSegment(segLine, fromSt, toSt, 1);
+            this.sampleCachedSegment(cachedHit, fromSt, toSt, 1);
           } else {
             const runU = (relNow - (t0 + dwellFrom)) / Math.max(1, segDur - dwellFrom - dwellTo);
             const uClamped = Math.max(0, Math.min(1, runU));
             const smoothU = segmentEase(uClamped, skipFrom, skipTo);
-            this.sampleSegment(segLine, fromSt, toSt, smoothU);
+            this.sampleCachedSegment(cachedHit, fromSt, toSt, smoothU);
           }
         }
 
-        // Keep original rolling-stock line color on cross-line through-running trains
-        // (e.g. 房-9跨线车 uses Fangshan Line M25 orange trains even while running on Line 9!)
-        const bodyColorLineCode =
-          pat.isThrough && (pat.lineCode === 'M25' || pat.throughLineCode === 'M25')
-            ? 'M25'
-            : pat.lineCode;
-        const rgb = rgbMap.get(bodyColorLineCode) ?? [0.2, 0.4, 0.8];
+        const rgb = darkMode ? pc.darkRgb : pc.lightRgb;
         const isHighlighted =
           trackedTripIndex === i || (routeTripIndices !== null && routeTripIndices.has(i));
         let flags = 0;
@@ -338,11 +384,10 @@ export class TrainSimulator {
         buf[base + 4] = rgb[1];
         buf[base + 5] = rgb[2];
         buf[base + 6] = flags;
-        buf[base + 7] = isHighlighted ? 1.55 : pat.lineCode.startsWith('SR_') ? 1.18 : 1.0;
+        buf[base + 7] = isHighlighted ? 1.55 : pc.isSuburban ? 1.18 : 1.0;
 
         ids[count] = i;
         if (pat.trainNo) {
-          const hx = this.lineHexMap.get(pat.lineCode);
           const idx = this.activeSuburbanLabels.length;
           let slot = this.suburbanLabelPool[idx];
           if (!slot) {
@@ -351,8 +396,8 @@ export class TrainSimulator {
               trainNo: pat.trainNo,
               x: this.outX,
               y: this.outY,
-              colorHex: hx?.light ?? '#3B3B82',
-              darkColorHex: hx?.dark ?? '#6D6DC4',
+              colorHex: pc.colorHex,
+              darkColorHex: pc.darkColorHex,
             };
             this.suburbanLabelPool.push(slot);
           } else {
@@ -360,8 +405,8 @@ export class TrainSimulator {
             slot.trainNo = pat.trainNo;
             slot.x = this.outX;
             slot.y = this.outY;
-            slot.colorHex = hx?.light ?? '#3B3B82';
-            slot.darkColorHex = hx?.dark ?? '#6D6DC4';
+            slot.colorHex = pc.colorHex;
+            slot.darkColorHex = pc.darkColorHex;
           }
           this.activeSuburbanLabels.push(slot);
         }

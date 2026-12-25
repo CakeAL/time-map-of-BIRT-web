@@ -39,4 +39,25 @@ describe('AppStateStore route layer restoration', () => {
     expect(state.showIntervalTimes).toBe(true);
     expect(state.showLiveTrains).toBe(false);
   });
+
+  it('manages multi-stage waypoints, next-stop appending, and full stop reversal', () => {
+    const state = new AppStateStore();
+    state.appendNextStop(10);
+    state.appendNextStop(20);
+    state.appendNextStop(30);
+    state.appendNextStop(40);
+    expect(state.originStationId).toBe(10);
+    expect(state.waypointStationIds).toEqual([20, 30]);
+    expect(state.destinationStationId).toBe(40);
+    expect(state.validRouteStopIds).toEqual([10, 20, 30, 40]);
+
+    state.reverseRouteStops();
+    expect(state.validRouteStopIds).toEqual([40, 30, 20, 10]);
+
+    state.removeWaypointAt(0);
+    expect(state.validRouteStopIds).toEqual([40, 20, 10]);
+
+    state.clearRoute();
+    expect(state.validRouteStopIds).toEqual([]);
+  });
 });

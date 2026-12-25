@@ -21,5 +21,6 @@ const target = document.getElementById('app');
 if (!target) {
   throw new Error('Missing #app mount root');
 }
+target.replaceChildren();
 
 mount(App, { target });

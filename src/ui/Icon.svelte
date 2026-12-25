@@ -21,7 +21,9 @@
     | 'lines'
     | 'install'
     | 'ios_share'
-    | 'check';
+    | 'check'
+    | 'add'
+    | 'download';
 
   interface Props {
     name: IconName;
@@ -93,6 +95,10 @@
     <path d="m16 5-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10c0-1.11.89-2 2-2h3v2H6v11h12V10h-3V8h3a2 2 0 0 1 2 2z" />
   {:else if name === 'check'}
     <path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z" />
+  {:else if name === 'add'}
+    <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
+  {:else if name === 'download'}
+    <path d="M5 20h14v-2H5v2zm7-18v10.17l3.59-3.58L17 10l-5 5-5-5 1.41-1.41L11 12.17V2h1z" />
   {/if}
 </svg>
 

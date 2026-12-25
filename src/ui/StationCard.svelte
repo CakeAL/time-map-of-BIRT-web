@@ -8,12 +8,22 @@
   interface Props {
     station: StationInfo | null;
     lineMap: Map<string, LineInfo>;
+    canAddNextStop?: boolean;
     onSetOrigin: (id: number) => void;
     onSetDest: (id: number) => void;
+    onAddNextStop?: (id: number) => void;
     onOpenTimetable: (id: number, lineCode?: string) => void;
   }
 
-  let { station, lineMap, onSetOrigin, onSetDest, onOpenTimetable }: Props = $props();
+  let {
+    station,
+    lineMap,
+    canAddNextStop = false,
+    onSetOrigin,
+    onSetDest,
+    onAddNextStop,
+    onOpenTimetable,
+  }: Props = $props();
 
   let activeLineCode = $state('');
 
@@ -97,7 +107,7 @@
         {/each}
       </div>
 
-      <div class="actions">
+      <div class={['actions', { four: canAddNextStop && Boolean(onAddNextStop) }]}>
         <button class="m3-tonal-btn" onclick={() => onSetOrigin(station.id)}>
           <span class="pin-dot origin"></span>
           <span>设为起点</span>
@@ -106,6 +116,12 @@
           <span class="pin-dot dest"></span>
           <span>设为终点</span>
         </button>
+        {#if canAddNextStop && onAddNextStop}
+          <button class="m3-tonal-btn next-stop" onclick={() => onAddNextStop(station.id)}>
+            <Icon name="add" size={15} />
+            <span>下一站</span>
+          </button>
+        {/if}
         <button
           class="m3-filled-btn"
           onclick={() => onOpenTimetable(station.id, activeLineCode)}
@@ -224,6 +240,10 @@
     display: grid;
     grid-template-columns: 1fr 1fr 1fr;
     gap: 8px;
+  }
+
+  .actions.four {
+    grid-template-columns: 1fr 1fr;
   }
 
   .m3-tonal-btn,
