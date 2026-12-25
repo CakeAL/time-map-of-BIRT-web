@@ -112,7 +112,7 @@
         class="m-chip"
         onclick={() => (appState.calendar = appState.calendar === 'weekday' ? 'weekend' : 'weekday')}
       >
-        {appState.calendar === 'weekday' ? '平日' : '双休日'}
+        {appState.calendar === 'weekday' ? '平日' : '双休'}
       </button>
       <button
         class="m-chip tabular-nums"
@@ -850,15 +850,15 @@
 
     .mobile-clock-strip {
       position: fixed;
-      left: 12px;
-      right: 12px;
-      bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+      left: 8px;
+      right: 8px;
+      bottom: calc(74px + env(safe-area-inset-bottom, 0px));
       z-index: 42;
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      padding: 10px 14px;
-      border-radius: 22px;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 18px;
       background: rgba(11, 23, 59, 0.94);
       backdrop-filter: blur(18px);
       border: 1px solid rgba(173, 198, 255, 0.24);
@@ -870,12 +870,15 @@
     .m-clock-top {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 5px;
+      min-width: 0;
+      flex-wrap: nowrap;
     }
 
     .m-play-fab {
-      width: 34px;
-      height: 34px;
+      width: 32px;
+      height: 32px;
+      flex-shrink: 0;
       border-radius: 999px;
       border: 0;
       background: #d8e5ff;
@@ -886,21 +889,36 @@
       cursor: pointer;
     }
 
+    .mobile-clock-strip .clock-picker {
+      flex-shrink: 0;
+    }
+
+    .mobile-clock-strip .clock-readout-input {
+      font-size: 12.5px;
+      max-width: 90px;
+    }
+
     .m-chip {
+      flex-shrink: 0;
       border: 1px solid rgba(196, 214, 255, 0.24);
       background: rgba(255, 255, 255, 0.12);
       color: #fff;
       border-radius: 999px;
-      padding: 5px 10px;
-      font-size: 12px;
+      padding: 4px 8px;
+      font-size: 11px;
       font-weight: 600;
+      white-space: nowrap;
       cursor: pointer;
     }
 
     .train-pill {
       margin-left: auto;
-      font-size: 11.5px;
+      min-width: 0;
+      font-size: 10.5px;
       color: #a6c8ff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     /* Genuine M3 Expressive Navigation Bar */
@@ -911,8 +929,8 @@
       bottom: 0;
       z-index: 45;
       display: grid;
-      grid-template-columns: repeat(5, 1fr);
-      padding: 8px 4px calc(8px + env(safe-area-inset-bottom, 0px));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
       background-color: #0b173b;
       background-image: var(--bg-lattice-dark);
       background-size: 86px 87px;
@@ -927,8 +945,11 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 4px;
-      min-height: 56px;
+      gap: 3px;
+      width: 100%;
+      min-width: 0;
+      min-height: 52px;
+      padding: 0 2px;
       border: 0;
       background: transparent;
       color: rgba(210, 224, 255, 0.72);
@@ -937,8 +958,9 @@
     }
 
     .m-tab-pill {
-      width: 64px;
-      height: 32px;
+      width: min(56px, calc(100% - 8px));
+      max-width: 100%;
+      height: 30px;
       border-radius: 999px;
       display: grid;
       place-items: center;
@@ -961,9 +983,60 @@
     }
 
     .m-tab-label {
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 600;
-      letter-spacing: 0.2px;
+      line-height: 1.15;
+      letter-spacing: 0.1px;
+      white-space: nowrap;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  @media (max-width: 390px) {
+    .mobile-clock-strip {
+      bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+      padding: 8px;
+    }
+
+    .mobile-clock-strip .clock-readout-input {
+      font-size: 12px;
+      max-width: 82px;
+    }
+
+    .m-chip {
+      padding: 4px 6px;
+      font-size: 10.5px;
+    }
+
+    .nudge-btn {
+      padding: 0 6px;
+      font-size: 10.5px;
+    }
+
+    .mobile-tabbar {
+      padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .m-tab {
+      min-height: 48px;
+      gap: 2px;
+      padding: 0 1px;
+    }
+
+    .m-tab-pill {
+      width: min(48px, calc(100% - 6px));
+      height: 28px;
+    }
+
+    .m-tab-pill :global(svg) {
+      width: 20px;
+      height: 20px;
+    }
+
+    .m-tab-label {
+      font-size: 10.5px;
     }
   }
 </style>

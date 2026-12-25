@@ -303,6 +303,8 @@
     let panVelY = 0;
     let movedDist = 0;
     let pinchDist = 0;
+    let hadMultiTouch = false;
+    let pinchLiftGuardUntil = 0;
 
     const cleanupListeners: Array<() => void> = [];
 
@@ -447,12 +449,36 @@
           return { x: e.clientX - rect.left, y: e.clientY - rect.top };
         };
 
+        const syncAfterPointerRemove = () => {
+          if (pointers.size < 2 && (pinchDist > 0 || hadMultiTouch)) {
+            pinchDist = 0;
+            panVelX = 0;
+            panVelY = 0;
+            camera?.setPanMomentum(0, 0);
+            if (pointers.size === 1) {
+              const rem = [...pointers.values()][0];
+              lastPanX = rem.x;
+              lastPanY = rem.y;
+              lastPanT = performance.now();
+              // Absorb lift-off jitter and prevent stale-anchor jumps on 2->1 transitions
+              pinchLiftGuardUntil = lastPanT + 120;
+            }
+          }
+          if (pointers.size === 0) {
+            hadMultiTouch = false;
+            pinchDist = 0;
+            pinchLiftGuardUntil = 0;
+          }
+        };
+
         // Pointer + Multi-touch Pinch-Zoom handlers (touch-action: none + primary-pointer stale guard!)
         const onPointerDown = (e: PointerEvent) => {
           // Primary finger/mouse down resets any orphaned pointerIds left by interrupted touch gestures
           if (e.isPrimary) {
             pointers.clear();
             pinchDist = 0;
+            hadMultiTouch = false;
+            pinchLiftGuardUntil = 0;
           }
           try {
             canvas.setPointerCapture(e.pointerId);
@@ -471,6 +497,10 @@
           } else if (pointers.size === 2) {
             const pts = [...pointers.values()];
             pinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+            hadMultiTouch = true;
+            movedDist = 99;
+            panVelX = panVelY = 0;
+            camera?.setPanMomentum(0, 0);
           }
           requestRender();
         };
@@ -481,9 +511,18 @@
           pointers.set(e.pointerId, pt);
 
           if (pointers.size === 1) {
+            const now = performance.now();
+            // After lifting one finger from a pinch, re-anchor silently during the guard window
+            if (hadMultiTouch && now < pinchLiftGuardUntil) {
+              lastPanX = pt.x;
+              lastPanY = pt.y;
+              lastPanT = now;
+              panVelX = 0;
+              panVelY = 0;
+              return;
+            }
             const dx = pt.x - lastPanX;
             const dy = pt.y - lastPanY;
-            const now = performance.now();
             const dtSec = Math.max(0.004, (now - lastPanT) / 1000);
             panVelX = panVelX * 0.45 + (dx / dtSec) * 0.55;
             panVelY = panVelY * 0.45 + (dy / dtSec) * 0.55;
@@ -496,10 +535,13 @@
           } else if (pointers.size === 2) {
             const pts = [...pointers.values()];
             const newDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-            if (pinchDist > 4) {
-              const cx = (pts[0].x + pts[1].x) * 0.5;
-              const cy = (pts[0].y + pts[1].y) * 0.5;
-              camera.zoomAtScreen(cx, cy, newDist / pinchDist);
+            if (pinchDist > 4 && newDist > 4) {
+              const rawRatio = newDist / pinchDist;
+              if (Number.isFinite(rawRatio)) {
+                const cx = (pts[0].x + pts[1].x) * 0.5;
+                const cy = (pts[0].y + pts[1].y) * 0.5;
+                camera.zoomAtScreen(cx, cy, Math.max(0.5, Math.min(2.0, rawRatio)));
+              }
             }
             pinchDist = newDist;
             movedDist = 99;
@@ -509,17 +551,34 @@
 
         const onPointerCancel = (e: PointerEvent) => {
           pointers.delete(e.pointerId);
-          if (pointers.size < 2) pinchDist = 0;
+          syncAfterPointerRemove();
+        };
+
+        const onLostPointerCapture = (e: PointerEvent) => {
+          if (!pointers.has(e.pointerId)) return;
+          pointers.delete(e.pointerId);
+          syncAfterPointerRemove();
+        };
+
+        const onWindowBlur = () => {
+          pointers.clear();
+          hadMultiTouch = false;
+          pinchDist = 0;
+          pinchLiftGuardUntil = 0;
+          panVelX = 0;
+          panVelY = 0;
         };
 
         const onPointerUp = (e: PointerEvent) => {
           const wasSingle = pointers.size === 1 && pointers.has(e.pointerId);
+          const wasMulti = hadMultiTouch;
+          const pastLiftGuard = performance.now() >= pinchLiftGuardUntil;
           pointers.delete(e.pointerId);
-          if (pointers.size < 2) pinchDist = 0;
+          syncAfterPointerRemove();
           if (!camera) return;
 
           const tapSlop = e.pointerType === 'touch' ? 14 : 7;
-          if (wasSingle && movedDist < tapSlop) {
+          if (wasSingle && !wasMulti && movedDist < tapSlop) {
             const wx = camera.screenToWorldX(dragStartX);
             const wy = camera.screenToWorldY(dragStartY);
             const hitBase = e.pointerType === 'touch' ? 30 : 22;
@@ -548,7 +607,7 @@
             }
             appState.selectedStationId = null;
             requestRender();
-          } else if (wasSingle && movedDist >= tapSlop) {
+          } else if (wasSingle && movedDist >= tapSlop && (!wasMulti || pastLiftGuard)) {
             camera.setPanMomentum(
               Math.max(-2400, Math.min(2400, panVelX)),
               Math.max(-2400, Math.min(2400, panVelY)),
@@ -669,21 +728,25 @@
         canvas.addEventListener('pointermove', onPointerMove);
         canvas.addEventListener('pointerup', onPointerUp);
         canvas.addEventListener('pointercancel', onPointerCancel);
+        canvas.addEventListener('lostpointercapture', onLostPointerCapture);
         canvas.addEventListener('wheel', onWheel, { passive: false });
         canvas.addEventListener('gesturestart', onGestureStart, { passive: false });
         canvas.addEventListener('gesturechange', onGestureChange, { passive: false });
         canvas.addEventListener('gestureend', onGestureEnd, { passive: false });
         window.addEventListener('keydown', onKeyDown);
+        window.addEventListener('blur', onWindowBlur);
         cleanupListeners.push(() => {
           canvas.removeEventListener('pointerdown', onPointerDown);
           canvas.removeEventListener('pointermove', onPointerMove);
           canvas.removeEventListener('pointerup', onPointerUp);
           canvas.removeEventListener('pointercancel', onPointerCancel);
+          canvas.removeEventListener('lostpointercapture', onLostPointerCapture);
           canvas.removeEventListener('wheel', onWheel);
           canvas.removeEventListener('gesturestart', onGestureStart);
           canvas.removeEventListener('gesturechange', onGestureChange);
           canvas.removeEventListener('gestureend', onGestureEnd);
           window.removeEventListener('keydown', onKeyDown);
+          window.removeEventListener('blur', onWindowBlur);
         });
 
         // Background prefetch current calendar timetable right after first frame renders
@@ -912,6 +975,7 @@
 
     .m-search-pill {
       flex: 1;
+      min-width: 0;
       height: 46px;
       padding: 0 14px;
       border-radius: 999px;
@@ -926,6 +990,13 @@
       box-shadow: 0 6px 20px rgba(8, 16, 40, 0.15);
       backdrop-filter: blur(14px);
       cursor: pointer;
+    }
+
+    .m-search-pill span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     :global(:root[data-theme='dark']) .m-search-pill {
@@ -948,6 +1019,8 @@
       align-items: center;
       justify-content: center;
       gap: 5px;
+      flex-shrink: 0;
+      white-space: nowrap;
       box-shadow: 0 6px 20px rgba(8, 16, 40, 0.2);
       cursor: pointer;
     }
