@@ -14,4 +14,29 @@ describe('AppStateStore route layer restoration', () => {
     expect(state.showIntervalTimes).toBe(true);
     expect(state.showLiveTrains).toBe(false);
   });
+
+  it('respects explicit manual layer toggles made during route mode', () => {
+    const state = new AppStateStore();
+    state.setIntervalTimes(true);
+
+    state.activateRouteMode();
+    expect(state.showLiveTrains).toBe(true);
+
+    // User manually turns off both layers while viewing the route
+    state.setLiveTrains(false);
+    state.clearRoute();
+    expect(state.showIntervalTimes).toBe(false);
+    expect(state.showLiveTrains).toBe(false);
+  });
+
+  it('restores pre-route layers when route endpoints are cleared via restorePreRouteLayers', () => {
+    const state = new AppStateStore();
+    state.setIntervalTimes(true);
+    state.activateRouteMode();
+    expect(state.showLiveTrains).toBe(true);
+
+    state.restorePreRouteLayers();
+    expect(state.showIntervalTimes).toBe(true);
+    expect(state.showLiveTrains).toBe(false);
+  });
 });

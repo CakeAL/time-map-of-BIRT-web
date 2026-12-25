@@ -26,7 +26,7 @@
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.key === 'Escape' && close()}
       in:m3Modal={{ duration: 300, y: 16, startScale: 0.93 }}
-      out:m3Modal={{ duration: 190, y: 10, startScale: 0.95, easing: m3EmphasizedAccel }}
+      out:m3Modal={{ duration: 190, y: 10, startScale: 0.95, easing: m3EmphasizedAccel, reverse: true }}
     >
       <!-- Authentic Figure 1 Hero Banner with seamless BJMINI.ai Lattice + Beijing Calligraphy + BIRT Seal -->
       <div class="hero-banner">

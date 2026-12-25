@@ -73,7 +73,8 @@ export class AppStateStore {
   }
 
   /** Strict mutual exclusion: enabling Interval Times turns off Live Trains */
-  setIntervalTimes(enabled: boolean): void {
+  setIntervalTimes(enabled: boolean, preserveRouteSnapshot = false): void {
+    if (!preserveRouteSnapshot) this.routeLayerSnapshot = null;
     this.showIntervalTimes = enabled;
     if (enabled) {
       this.showLiveTrains = false;
@@ -82,7 +83,8 @@ export class AppStateStore {
   }
 
   /** Strict mutual exclusion: enabling Live Trains turns off Interval Times */
-  setLiveTrains(enabled: boolean): void {
+  setLiveTrains(enabled: boolean, preserveRouteSnapshot = false): void {
+    if (!preserveRouteSnapshot) this.routeLayerSnapshot = null;
     this.showLiveTrains = enabled;
     if (enabled) {
       this.showIntervalTimes = false;
@@ -108,7 +110,18 @@ export class AppStateStore {
       };
     }
     if (!this.showLiveTrains) {
-      this.setLiveTrains(true);
+      this.setLiveTrains(true, true);
+    }
+  }
+
+  /** Restore the pre-route exclusive layer selection if the user did not manually override it. */
+  restorePreRouteLayers(): void {
+    const snapshot = this.routeLayerSnapshot;
+    this.routeLayerSnapshot = null;
+    if (snapshot !== null) {
+      this.showIntervalTimes = snapshot.showIntervalTimes;
+      this.showLiveTrains = snapshot.showLiveTrains;
+      if (!snapshot.showLiveTrains) this.trackedTripIndex = null;
     }
   }
 
@@ -141,13 +154,7 @@ export class AppStateStore {
     this.routes = [];
     this.activeRouteIndex = 0;
     this.trackedTripIndex = null;
-
-    const snapshot = this.routeLayerSnapshot;
-    this.routeLayerSnapshot = null;
-    if (snapshot !== null) {
-      this.showIntervalTimes = snapshot.showIntervalTimes;
-      this.showLiveTrains = snapshot.showLiveTrains;
-    }
+    this.restorePreRouteLayers();
   }
 
   openLineExplorer(lineCode?: string): void {

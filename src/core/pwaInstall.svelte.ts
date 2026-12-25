@@ -55,9 +55,14 @@ class PwaInstallState {
     });
 
     if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
+      const registerSw = () => {
         navigator.serviceWorker.register('./sw.js').catch(() => undefined);
-      });
+      };
+      if (document.readyState === 'complete') {
+        registerSw();
+      } else {
+        window.addEventListener('load', registerSw, { once: true });
+      }
     }
   }
 

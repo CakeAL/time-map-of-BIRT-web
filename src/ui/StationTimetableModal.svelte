@@ -315,7 +315,7 @@
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.key === 'Escape' && close()}
       in:m3Modal={{ duration: 300, y: 18, startScale: 0.94 }}
-      out:m3Modal={{ duration: 190, y: 10, startScale: 0.96, easing: m3EmphasizedAccel }}
+      out:m3Modal={{ duration: 190, y: 10, startScale: 0.96, easing: m3EmphasizedAccel, reverse: true }}
     >
       <!-- Dynamic Large Line-Color M3 Hero Header (smoothly re-themes when switching lines!) -->
       <div class="tt-hero" style:background={heroColor} style:color={heroFg}>

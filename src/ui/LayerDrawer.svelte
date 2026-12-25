@@ -47,7 +47,7 @@
     style={m3Style}
     aria-label="图层与显示设置"
     in:m3Sheet={{ duration: 260, y: 16, startScale: 0.94 }}
-    out:m3Sheet={{ duration: 170, y: 10, startScale: 0.96, easing: m3EmphasizedAccel }}
+    out:m3Sheet={{ duration: 170, y: 10, startScale: 0.96, easing: m3EmphasizedAccel, reverse: true }}
   >
     <div class="drawer-head">
       <div class="head-title">

@@ -33,7 +33,9 @@ self.addEventListener('fetch', (event) => {
       .then((res) => {
         if (res.ok && res.type === 'basic') {
           const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => undefined);
+          event.waitUntil(
+            caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => undefined),
+          );
         }
         return res;
       })
@@ -41,7 +43,7 @@ self.addEventListener('fetch', (event) => {
         const hit = await caches.match(req);
         if (hit) return hit;
         if (req.mode === 'navigate') {
-          const shell = await caches.match('./');
+          const shell = (await caches.match('./')) ?? (await caches.match('./index.html'));
           if (shell) return shell;
         }
         return Response.error();

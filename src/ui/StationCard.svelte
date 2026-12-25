@@ -62,7 +62,7 @@
     role="region"
     aria-label="站点详情"
     in:m3Sheet={{ duration: 260, y: -12, startScale: 0.94 }}
-    out:m3Sheet={{ duration: 170, y: -8, startScale: 0.96, easing: m3EmphasizedAccel }}
+    out:m3Sheet={{ duration: 170, y: -8, startScale: 0.96, easing: m3EmphasizedAccel, reverse: true }}
   >
     <div class="card-hero" style:background={heroBg} style:color={heroFg}>
       <div class="hero-left">

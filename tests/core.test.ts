@@ -583,5 +583,15 @@ describe('Beijing Rail Time Map core invariants', () => {
     )!;
     expect(dwlJtlEdge.displayMin).toBe(4);
     expect(dwlJtlEdge.extraBadges?.length).toBe(1);
+
+    // Regression: unique "时间最短" tag & exact per-stop timetable arrival alignment on matched regular/loop legs
+    const morningLoopPlans = planner.planRoutes(xizhimen.id, dongzhimen.id, weekdayTt, 9 * 3600);
+    expect(morningLoopPlans.length).toBeGreaterThan(0);
+    expect(morningLoopPlans.filter((p) => p.tag === '时间最短').length).toBeLessThanOrEqual(1);
+    for (const leg of morningLoopPlans[0].legs) {
+      if (leg.arriveSec !== undefined && leg.stops.length > 0) {
+        expect(leg.stops[leg.stops.length - 1].arrivalSec).toBe(leg.arriveSec);
+      }
+    }
   });
 });

@@ -175,6 +175,7 @@
     if (appState.originStationId === null || appState.destinationStationId === null) {
       appState.routes = [];
       appState.activeRouteIndex = 0;
+      appState.restorePreRouteLayers();
       return;
     }
     const hadRoute = appState.routes.length > 0;

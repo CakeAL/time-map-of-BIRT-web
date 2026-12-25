@@ -40,12 +40,20 @@
   let axisEl = $state<HTMLDivElement | null>(null);
   let modalEl = $state<HTMLDivElement | null>(null);
   let originRect = $state<ContainerSourceRect | null>(null);
-  let openedFromCode = $state<string | null>(null);
 
   function measureTileRect(tileEl: Element | null): ContainerSourceRect | null {
     if (!tileEl) return null;
     const tr = tileEl.getBoundingClientRect();
     if (tr.width <= 0 || tr.height <= 0) return null;
+    // Skip off-screen / scrolled-out tiles so Container Transform never flies off the viewport
+    const cx = tr.left + tr.width * 0.5;
+    const cy = tr.top + tr.height * 0.5;
+    const clipBounds = modalEl?.querySelector('.lx-grid-body')?.getBoundingClientRect() ?? modalEl?.getBoundingClientRect();
+    const minX = Math.max(0, clipBounds?.left ?? 0);
+    const maxX = Math.min(window.innerWidth, clipBounds?.right ?? window.innerWidth);
+    const minY = Math.max(0, clipBounds?.top ?? 0);
+    const maxY = Math.min(window.innerHeight, clipBounds?.bottom ?? window.innerHeight);
+    if (cx < minX || cx > maxX || cy < minY || cy > maxY) return null;
     return { left: tr.left, top: tr.top, width: tr.width, height: tr.height };
   }
 
@@ -55,7 +63,6 @@
       if (appState.explorerLineCode) {
         if (selectedLineCode !== appState.explorerLineCode) {
           originRect = null;
-          openedFromCode = null;
         }
         selectedLineCode = appState.explorerLineCode;
         reversed = false;
@@ -63,13 +70,11 @@
       } else {
         selectedLineCode = null;
         originRect = null;
-        openedFromCode = null;
       }
     } else {
       selectedLineCode = null;
       appState.explorerLineCode = null;
       originRect = null;
-      openedFromCode = null;
     }
   });
 
@@ -251,7 +256,6 @@
   function openLine(code: string, sourceEl?: Element | null) {
     const targetTile = sourceEl ?? modalEl?.querySelector(`[data-line-code="${code}"]`) ?? null;
     originRect = measureTileRect(targetTile);
-    openedFromCode = code;
     selectedLineCode = code;
     appState.explorerLineCode = code;
     reversed = false;
@@ -263,10 +267,11 @@
   }
 
   function backToGrid() {
-    if (selectedLineCode && selectedLineCode !== openedFromCode && modalEl) {
+    if (selectedLineCode && modalEl) {
       const tileEl = modalEl.querySelector(`[data-line-code="${selectedLineCode}"]`);
-      const fresh = measureTileRect(tileEl);
-      if (fresh) originRect = fresh;
+      originRect = measureTileRect(tileEl);
+    } else {
+      originRect = null;
     }
     selectedLineCode = null;
     appState.explorerLineCode = null;
@@ -378,7 +383,7 @@
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.key === 'Escape' && close()}
       in:m3Modal={{ duration: 300, y: 18, startScale: 0.93 }}
-      out:m3Modal={{ duration: 190, y: 10, startScale: 0.95, easing: m3EmphasizedAccel }}
+      out:m3Modal={{ duration: 190, y: 10, startScale: 0.95, easing: m3EmphasizedAccel, reverse: true }}
     >
       <div class="lx-grid-head">
         <div class="lx-head-left">

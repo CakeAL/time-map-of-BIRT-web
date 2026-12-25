@@ -108,19 +108,24 @@ export function m3Modal(
     y = 22,
     startScale = 0.91,
     easing = m3SpringSpatial,
+    reverse = false,
   }: {
     duration?: number;
     y?: number;
     startScale?: number;
     easing?: (t: number) => number;
+    reverse?: boolean;
   } = {},
 ): TransitionConfig {
   const dur = prefersReducedMotion() ? 0 : duration;
   return {
     duration: dur,
     css: (rawT) => {
-      const st = easing(rawT);
-      const op = Math.min(1, m3SpringEffects(rawT) * 1.35);
+      const u = 1 - rawT;
+      const st = reverse ? 1 - easing(u) : easing(rawT);
+      const op = reverse
+        ? Math.max(0, 1 - m3EmphasizedAccel(u) * 1.15)
+        : Math.min(1, m3SpringEffects(rawT) * 1.35);
       const s = startScale + (1 - startScale) * st;
       const ty = (1 - st) * y;
       return `opacity: ${op.toFixed(3)}; transform: translate3d(0, ${ty.toFixed(2)}px, 0) scale(${s.toFixed(4)});`;
@@ -136,19 +141,24 @@ export function m3Sheet(
     y = 16,
     startScale = 0.93,
     easing = m3SpringFastSpatial,
+    reverse = false,
   }: {
     duration?: number;
     y?: number;
     startScale?: number;
     easing?: (t: number) => number;
+    reverse?: boolean;
   } = {},
 ): TransitionConfig {
   const dur = prefersReducedMotion() ? 0 : duration;
   return {
     duration: dur,
     css: (rawT) => {
-      const st = easing(rawT);
-      const op = Math.min(1, m3SpringEffects(rawT) * 1.4);
+      const u = 1 - rawT;
+      const st = reverse ? 1 - easing(u) : easing(rawT);
+      const op = reverse
+        ? Math.max(0, 1 - m3EmphasizedAccel(u) * 1.15)
+        : Math.min(1, m3SpringEffects(rawT) * 1.4);
       const s = startScale + (1 - startScale) * st;
       const ty = (1 - st) * y;
       return `opacity: ${op.toFixed(3)}; transform: translate3d(0, ${ty.toFixed(2)}px, 0) scale(${s.toFixed(4)});`;

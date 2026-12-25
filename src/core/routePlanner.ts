@@ -329,6 +329,7 @@ export class RoutePlanner {
         const seenWalkTargets = new Set<string>();
         for (const tr of vList) {
           if (uLine !== '__START__' && tr.fromLine !== uLine) continue;
+          if (hasVisitedStation(uKey, tr.toStationId)) continue;
           const isDirectStartWalk = uLine === '__START__';
           const vKey =
             isDirectStartWalk && tr.toStationId === destId
@@ -523,8 +524,15 @@ export class RoutePlanner {
         ) {
           const oIdx = pat.stationIds.indexOf(legFrom);
           const dIdx = pat.stationIds.indexOf(nextThroughCandidate.nextLegTo, pat.throughSplitIdx + 1);
-          if (oIdx >= 0 && oIdx < pat.throughSplitIdx && dIdx > pat.throughSplitIdx) {
-            const nextSegs = nextThroughCandidate.nextRideSegs;
+          const nextSegs = nextThroughCandidate.nextRideSegs;
+          const allRideSegs = [...rideSegs, ...nextSegs];
+          const stopsAligned =
+            oIdx >= 0 &&
+            oIdx < pat.throughSplitIdx &&
+            dIdx > pat.throughSplitIdx &&
+            dIdx - oIdx === allRideSegs.length &&
+            allRideSegs.every((rs, idx) => pat.stationIds[oIdx + idx + 1] === rs.toStationId);
+          if (stopsAligned) {
             let nextDist = 0;
             let nextAiDurSec = 0;
             for (const rs of nextSegs) {
@@ -540,7 +548,6 @@ export class RoutePlanner {
               nextAiDurSec += rs.durationSec;
             }
 
-            const allRideSegs = [...rideSegs, ...nextSegs];
             const off = tt.tripStopOffset[matchedTrip.tripIndex];
             const startSec = tt.tripStartSec[matchedTrip.tripIndex];
             const mergedArriveSec = startSec + tt.stopRelSec[off + dIdx];
@@ -709,24 +716,66 @@ export class RoutePlanner {
           totalWaitSec += matchedTrip.waitSec;
           curClock = matchedTrip.arriveSec;
         } else {
+          // Use exact real-timetable stop arrival times when pattern stops align (including loop seam wraps)
+          const off = tt ? tt.tripStopOffset[matchedTrip.tripIndex] : 0;
+          const startSec = tt ? tt.tripStartSec[matchedTrip.tripIndex] : 0;
+          let boardPatIdx = -1;
+          if (tt && pat) {
+            const stIds = pat.stationIds;
+            const nextSt = legStops[1];
+            let searchFrom = 0;
+            while (true) {
+              const idx = stIds.indexOf(legFrom, searchFrom);
+              if (idx < 0 || idx + 1 >= stIds.length) break;
+              searchFrom = idx + 1;
+              if (stIds[idx + 1] === nextSt) {
+                boardPatIdx = idx;
+                break;
+              }
+            }
+          }
+          const loopWrapLen =
+            pat && pat.isLoop && pat.stationIds[0] === pat.stationIds[pat.stationIds.length - 1]
+              ? pat.stationIds.length - 1
+              : 0;
+          const toSeamSec =
+            tt && pat && boardPatIdx >= 0 && loopWrapLen > 0
+              ? tt.stopRelSec[off + loopWrapLen] - tt.stopRelSec[off + boardPatIdx]
+              : 0;
+
           let segCursor = matchedTrip.departSec;
           const stops: RouteLegStopStep[] = [
             { stationId: legFrom, intervalMin: 0, arrivalSec: matchedTrip.departSec },
           ];
-          for (const rs of rideSegs) {
+          for (let k = 0; k < rideSegs.length; k++) {
+            const rs = rideSegs[k];
             const intervalMin = Math.max(1, Math.round(rs.durationSec / 60));
+            let depAtK = segCursor;
+            let arrAtNext = segCursor + rs.durationSec;
+            if (tt && pat && boardPatIdx >= 0) {
+              const directNextIdx = boardPatIdx + k + 1;
+              if (directNextIdx < pat.stationIds.length && pat.stationIds[directNextIdx] === rs.toStationId) {
+                depAtK = startSec + tt.stopRelSec[off + boardPatIdx + k];
+                arrAtNext = startSec + tt.stopRelSec[off + directNextIdx];
+              } else if (loopWrapLen > 0 && directNextIdx >= pat.stationIds.length) {
+                const wrapIdx = directNextIdx - loopWrapLen;
+                if (wrapIdx > 0 && wrapIdx < pat.stationIds.length && pat.stationIds[wrapIdx] === rs.toStationId) {
+                  arrAtNext = matchedTrip.departSec + toSeamSec + tt.stopRelSec[off + wrapIdx];
+                }
+              }
+            }
             rs.tripIndex = matchedTrip.tripIndex;
-            rs.departSec = segCursor;
-            rs.arriveSec = segCursor + rs.durationSec;
+            rs.departSec = depAtK;
+            rs.arriveSec = arrAtNext;
             rs.isShortTurn = matchedTrip.isShortTurn;
             rs.terminusStationId = matchedTrip.terminusStationId;
-            segCursor = rs.arriveSec;
+            segCursor = arrAtNext;
             finalSegments.push(rs);
             stops.push({
               stationId: rs.toStationId,
               edgeId: rs.edgeId,
               intervalMin,
-              arrivalSec: rs.arriveSec,
+              arrivalSec: arrAtNext,
             });
           }
           legs.push({
@@ -1318,21 +1367,43 @@ export class RoutePlanner {
       }
     }
 
-    candidates.sort((a, b) => {
-      const ta = a.legs.some((l) => l.isThrough);
-      const tb = b.legs.some((l) => l.isThrough);
-      // Keep direct real through-running train right at front when competitive!
-      if (ta !== tb) {
-        const aTotal = a.totalDurationSec + a.totalWaitSec;
-        const bTotal = b.totalDurationSec + b.totalWaitSec;
-        if (ta && aTotal <= bTotal + 360) return -1;
-        if (tb && bTotal <= aTotal + 360) return 1;
+    // Strict weak-order ranking: promote competitive real through-running routes to tier 0
+    let minNormalTotal = Infinity;
+    for (const c of candidates) {
+      if (!c.legs.some((l) => l.isThrough)) {
+        const tot = c.totalDurationSec + c.totalWaitSec;
+        if (tot < minNormalTotal) minNormalTotal = tot;
       }
-      return a.totalDurationSec - b.totalDurationSec;
-    });
-    if (candidates.length > 0 && !candidates[0].isWalkOnly && !candidates[0].legs.some((l) => l.isThrough)) {
-      candidates[0].tag = '时间最短';
     }
-    return candidates.slice(0, 5);
+    const rankTier = (p: RoutePlan): number => {
+      if (p.legs.some((l) => l.isThrough) && p.totalDurationSec + p.totalWaitSec <= minNormalTotal + 360) {
+        return 0;
+      }
+      return 1;
+    };
+    candidates.sort((a, b) => {
+      const tierDiff = rankTier(a) - rankTier(b);
+      if (tierDiff !== 0) return tierDiff;
+      if (a.totalDurationSec !== b.totalDurationSec) return a.totalDurationSec - b.totalDurationSec;
+      if (a.transferCount !== b.transferCount) return a.transferCount - b.transferCount;
+      return a.totalWaitSec - b.totalWaitSec;
+    });
+
+    const top = candidates.slice(0, 5);
+    // Keep "时间最短" unique and anchored on the fastest non-walk, non-through option
+    if (top.length > 0 && !top[0].isWalkOnly && !top[0].legs.some((l) => l.isThrough)) {
+      top[0].tag = '时间最短';
+    }
+    let seenFastest = false;
+    for (const plan of top) {
+      if (plan.tag === '时间最短') {
+        if (!seenFastest) {
+          seenFastest = true;
+        } else {
+          plan.tag = '备选方案';
+        }
+      }
+    }
+    return top;
   }
 }
