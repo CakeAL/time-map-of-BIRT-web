@@ -83,7 +83,7 @@ function buildItems(
       items.push({
         kind: 'stage',
         title: `第 ${st.index + 1} 程 · ${fName} → ${tName}`,
-        meta: `${formatDurationMin(st.durationSec)} · ¥${st.fareYuan} · ${timeRange}`,
+        meta: `${formatDurationMin(st.durationSec)} · ${timeRange}`,
       });
     }
 

@@ -57,6 +57,17 @@ describe('AppStateStore route layer restoration', () => {
     state.removeWaypointAt(0);
     expect(state.validRouteStopIds).toEqual([40, 20, 10]);
 
+    // Deleting final destination promotes the last waypoint to become the new destination
+    state.removeDestinationStop();
+    expect(state.waypointStationIds).toEqual([]);
+    expect(state.destinationStationId).toBe(20);
+    expect(state.validRouteStopIds).toEqual([40, 20]);
+
+    // Supports more than 8 waypoints without cap
+    for (let i = 1; i <= 12; i++) state.appendNextStop(100 + i);
+    expect(state.waypointStationIds.length).toBe(12);
+    expect(state.destinationStationId).toBe(112);
+
     state.clearRoute();
     expect(state.validRouteStopIds).toEqual([]);
   });

@@ -3,6 +3,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { buildEdgeRuntimeGeoms, decodeTimetableBinary } from '../src/core/dataLoader';
+import { BEIJING_OVERTIME_LIMIT_SEC, calculateRouteFare } from '../src/core/fareCalculator';
 import { RoutePlanner } from '../src/core/routePlanner';
 import { TRAIN_FLAG_STOPPED, TRAIN_STRIDE, TrainSimulator } from '../src/core/trainSimulator';
 import type { NetworkData } from '../src/core/types';
@@ -595,6 +596,7 @@ describe('Beijing Rail Time Map core invariants', () => {
     }
 
     // Multi-stage itinerary: A -> B -> C -> D chains real timetable arrival clocks across stages
+    // AND bills integrated metro once by shortest entry->exit distance (same gate-entry trip!)
     const chaoyangmen = net.stations.find((s) => s.name === '朝阳门')!;
     const gongti = net.stations.find((s) => s.name === '工人体育场')!;
     const sanlitun = net.stations.find((s) => s.name === '团结湖')!;
@@ -607,10 +609,41 @@ describe('Beijing Rail Time Map core invariants', () => {
     const mp = multiPlans[0];
     expect(mp.stages?.length).toBe(3);
     expect(mp.waypointIds).toEqual([chaoyangmen.id, gongti.id, sanlitun.id, guomao.id]);
-    expect(mp.fareParts.length).toBe(3);
-    expect(mp.fareYuan).toBe(mp.fareParts.reduce((s, p) => s + p.yuan, 0));
+    const directPlans = planner.planRoutes(chaoyangmen.id, guomao.id, weekdayTt, 13 * 3600 + 48 * 60);
+    expect(mp.fareYuan).toBe(directPlans[0].fareYuan);
     expect(mp.stages![1].departClockSec).toBeGreaterThanOrEqual(mp.stages![0].departClockSec);
     expect(mp.stages![2].departClockSec).toBeGreaterThanOrEqual(mp.stages![1].departClockSec);
     expect(mp.totalDurationSec).toBe(mp.stages!.reduce((s, st) => s + st.durationSec, 0));
+
+    // Official Beijing metro overtime rule: staying > 4h inside paid zone adds ¥3 surcharge
+    const baseFare = calculateRouteFare(net, [
+      {
+        lineCode: 'M2',
+        fromStationId: chaoyangmen.id,
+        toStationId: guomao.id,
+        stopCount: 3,
+        durationSec: BEIJING_OVERTIME_LIMIT_SEC,
+        waitSec: 0,
+        distanceMeters: 4200,
+        stops: [],
+      },
+    ]);
+    expect(baseFare.fareYuan).toBe(3);
+    expect(baseFare.fareParts.some((p) => p.label.includes('超时费'))).toBe(false);
+
+    const overtimeFare = calculateRouteFare(net, [
+      {
+        lineCode: 'M2',
+        fromStationId: chaoyangmen.id,
+        toStationId: guomao.id,
+        stopCount: 3,
+        durationSec: BEIJING_OVERTIME_LIMIT_SEC + 60,
+        waitSec: 0,
+        distanceMeters: 4200,
+        stops: [],
+      },
+    ]);
+    expect(overtimeFare.fareYuan).toBe(6);
+    expect(overtimeFare.fareParts.some((p) => p.label.includes('超时费') && p.yuan === 3)).toBe(true);
   });
 });

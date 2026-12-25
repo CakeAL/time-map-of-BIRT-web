@@ -33,6 +33,7 @@
     onSelectWaypoint: (index: number, id: number | null) => void;
     onAddNextStopSlot: () => void;
     onRemoveWaypoint: (index: number) => void;
+    onRemoveDest: () => void;
     onSwap: () => void;
     onSelectRoute: (idx: number) => void;
     onTrackTrip: (tripIdx: number, departSec?: number) => void;
@@ -50,6 +51,7 @@
     onSelectWaypoint,
     onAddNextStopSlot,
     onRemoveWaypoint,
+    onRemoveDest,
     onSwap,
     onSelectRoute,
     onTrackTrip,
@@ -445,7 +447,15 @@
         </div>
       {/each}
 
-      <div class={['field', { focused: activeInput?.kind === 'dest' }]}>
+      <div
+        class={[
+          'field',
+          {
+            focused: activeInput?.kind === 'dest',
+            'waypoint-field': appState.waypointStationIds.length > 0,
+          },
+        ]}
+      >
         <span class="dot dest"></span>
         <input
           bind:this={destInputEl}
@@ -461,6 +471,16 @@
             }
           }}
         />
+        {#if appState.waypointStationIds.length > 0}
+          <button
+            class="wp-remove-btn"
+            onclick={onRemoveDest}
+            title="删除最后一个终点站（上一途经站变为终点）"
+            aria-label="删除最后一个终点站"
+          >
+            <Icon name="close" size={14} />
+          </button>
+        {/if}
       </div>
     </div>
     <div class="swap-col">
@@ -491,7 +511,6 @@
       <button
         class="quick-pill"
         onclick={handleAddNextStopClick}
-        disabled={appState.waypointStationIds.length >= 8}
         title="继续添加下一站，规划 A → B → C → D 多段路程"
       >
         <Icon name="add" size={15} />
@@ -627,7 +646,7 @@
 
     {#if appState.activeRoute && appState.activeRoute.fareParts.some((p) => p.separate)}
       <div class="fare-breakdown-bar tabular-nums">
-        <span class="fb-title">分段计费明细</span>
+        <span class="fb-title">计费明细</span>
         <span class="fb-parts">
           {#each appState.activeRoute.fareParts as part, pi (pi)}
             {#if pi > 0} + {/if}
@@ -647,7 +666,7 @@
                 <strong>{item.fromName} → {item.toName}</strong>
               </div>
               <span class="stage-meta tabular-nums">
-                {formatDurationMin(item.stage.durationSec)} · ¥{item.stage.fareYuan} · {formatClockHM(item.stage.departClockSec)}–{formatClockHM(item.stage.arriveClockSec)}
+                {formatDurationMin(item.stage.durationSec)} · {formatClockHM(item.stage.departClockSec)}–{formatClockHM(item.stage.arriveClockSec)}
               </span>
             </div>
           {:else if item.kind === 'transfer'}
@@ -894,7 +913,13 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    overflow: hidden;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+    padding-right: 2px;
+    scrollbar-width: thin;
   }
 
   .search-box {
@@ -1476,16 +1501,13 @@
   }
 
   .route-detail {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    touch-action: pan-y;
-    -webkit-overflow-scrolling: touch;
+    flex: none;
+    min-height: auto;
+    overflow: visible;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding-right: 2px;
+    padding-bottom: 4px;
   }
 
   .leg-card {

@@ -275,6 +275,11 @@
     recomputeRoutes(false);
   }
 
+  function handleRemoveDest() {
+    appState.removeDestinationStop();
+    recomputeRoutes(false);
+  }
+
   function handleSwap() {
     appState.reverseRouteStops();
     recomputeRoutes(true);
@@ -1014,6 +1019,7 @@
         onSelectWaypoint={handleSetWaypoint}
         onAddNextStopSlot={handleAddNextStopSlot}
         onRemoveWaypoint={handleRemoveWaypoint}
+        onRemoveDest={handleRemoveDest}
         onSwap={handleSwap}
         onSelectRoute={(idx) => (appState.activeRouteIndex = idx)}
         onTrackTrip={handleTrackTrip}

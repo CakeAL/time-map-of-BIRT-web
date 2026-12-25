@@ -15,21 +15,37 @@
   let destEl = $state<HTMLDivElement | null>(null);
   const waypointEls: Array<HTMLDivElement | null> = [];
 
-  // Pre-allocated zero-GC scratch arrays (max 10 pins: origin + 8 waypoints + dest)
-  const MAX_PINS = 10;
-  const lastX = new Float64Array(MAX_PINS);
-  const lastY = new Float64Array(MAX_PINS);
-  const lastVis = new Uint8Array(MAX_PINS);
-  const curX = new Float64Array(MAX_PINS);
-  const curY = new Float64Array(MAX_PINS);
-  const curVis = new Uint8Array(MAX_PINS);
-  const curShift = new Float64Array(MAX_PINS);
-  const lastShift = new Float64Array(MAX_PINS);
+  // Grow-on-demand zero-GC scratch arrays (0 per-frame allocations for any number of waypoints)
+  let pinCap = 32;
+  let lastX = new Float64Array(pinCap);
+  let lastY = new Float64Array(pinCap);
+  let lastVis = new Uint8Array(pinCap);
+  let curX = new Float64Array(pinCap);
+  let curY = new Float64Array(pinCap);
+  let curVis = new Uint8Array(pinCap);
+  let curShift = new Float64Array(pinCap);
+  let lastShift = new Float64Array(pinCap);
   lastX.fill(-99999);
   lastY.fill(-99999);
 
+  function ensurePinCapacity(needed: number) {
+    if (needed <= pinCap) return;
+    while (pinCap < needed) pinCap *= 2;
+    lastX = new Float64Array(pinCap);
+    lastY = new Float64Array(pinCap);
+    lastVis = new Uint8Array(pinCap);
+    curX = new Float64Array(pinCap);
+    curY = new Float64Array(pinCap);
+    curVis = new Uint8Array(pinCap);
+    curShift = new Float64Array(pinCap);
+    lastShift = new Float64Array(pinCap);
+    lastX.fill(-99999);
+    lastY.fill(-99999);
+  }
+
   function attachWaypointEl(idx: number) {
     return (el: HTMLDivElement) => {
+      ensurePinCapacity(idx + 3);
       waypointEls[idx] = el;
       lastX[idx + 1] = -99999;
       lastY[idx + 1] = -99999;
@@ -47,8 +63,9 @@
     const vw = cam.viewportW;
     const vh = cam.viewportH;
 
-    const wpCount = Math.min(8, waypoints.length);
+    const wpCount = waypoints.length;
     const total = wpCount + 2; // slot 0 = origin, 1..wpCount = waypoints, wpCount+1 = dest
+    ensurePinCapacity(total);
 
     for (let i = 0; i < total; i++) {
       const st = i === 0 ? originStation : i === total - 1 ? destStation : waypoints[i - 1];

@@ -91,9 +91,8 @@ export class AppStateStore {
     return out;
   }
 
-  /** Push current destination into waypoints and open a fresh destination slot (max 8 waypoints) */
+  /** Push current destination into waypoints and open a fresh destination slot */
   addNextStopSlot(): boolean {
-    if (this.waypointStationIds.length >= 8) return false;
     if (this.destinationStationId !== null) {
       this.waypointStationIds = [...this.waypointStationIds, this.destinationStationId];
       this.destinationStationId = null;
@@ -114,9 +113,7 @@ export class AppStateStore {
       return;
     }
     if (this.destinationStationId === stationId) return;
-    if (this.waypointStationIds.length < 8) {
-      this.waypointStationIds = [...this.waypointStationIds, this.destinationStationId];
-    }
+    this.waypointStationIds = [...this.waypointStationIds, this.destinationStationId];
     this.destinationStationId = stationId;
   }
 
@@ -130,6 +127,18 @@ export class AppStateStore {
   removeWaypointAt(index: number): void {
     if (index < 0 || index >= this.waypointStationIds.length) return;
     this.waypointStationIds = this.waypointStationIds.filter((_, i) => i !== index);
+  }
+
+  /** Remove the final destination stop and promote the last waypoint to become the new destination */
+  removeDestinationStop(): void {
+    if (this.waypointStationIds.length === 0) {
+      this.destinationStationId = null;
+      return;
+    }
+    const nextWps = this.waypointStationIds.slice(0, -1);
+    const promoted = this.waypointStationIds[this.waypointStationIds.length - 1] ?? null;
+    this.waypointStationIds = nextWps;
+    this.destinationStationId = promoted;
   }
 
   reverseRouteStops(): void {

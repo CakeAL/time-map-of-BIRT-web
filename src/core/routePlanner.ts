@@ -1,6 +1,5 @@
 import { calculateRouteFare, SEPARATE_FARE_LINES } from './fareCalculator';
 import type {
-  FarePart,
   LegServiceStatus,
   NetworkData,
   RouteLegStopStep,
@@ -833,8 +832,11 @@ export class RoutePlanner {
 
     const isWalkOnly = legs.length === 0 && finalSegments.length > 0;
     if (isWalkOnly) transferCount = 0;
-    const { fareYuan, fareParts } = calculateRouteFare(this.net, legs, (fromId, toId) =>
-      this.getShortestIntegratedDistance(fromId, toId),
+    const { fareYuan, fareParts } = calculateRouteFare(
+      this.net,
+      legs,
+      (fromId, toId) => this.getShortestIntegratedDistance(fromId, toId),
+      finalSegments,
     );
     const sig = isWalkOnly
       ? `WALK:${originId}-${destId}`
@@ -1449,14 +1451,12 @@ export class RoutePlanner {
       const mergedEdgeIds = new Set<number>();
       const mergedStationIds = new Set<number>(clean);
       const mergedTripIndices = new Set<number>();
-      const mergedFareParts: FarePart[] = [];
       const stages: RouteStageSummary[] = [];
 
       let totalDurationSec = 0;
       let totalWaitSec = 0;
       let totalDistanceMeters = 0;
       let transferCount = 0;
-      let fareYuan = 0;
       let curClock = ((departClockSec % 86400) + 86400) % 86400;
       let failed = false;
 
@@ -1520,14 +1520,6 @@ export class RoutePlanner {
           }
         }
 
-        const fromName = this.net.stations[fromId]?.name ?? '';
-        const toName = this.net.stations[toId]?.name ?? '';
-        mergedFareParts.push({
-          label: `第${m + 1}程 ${fromName}→${toName}`,
-          yuan: stagePlan.fareYuan,
-          separate: true,
-        });
-
         stages.push({
           index: m,
           fromStationId: fromId,
@@ -1549,11 +1541,19 @@ export class RoutePlanner {
         totalWaitSec += stagePlan.totalWaitSec;
         totalDistanceMeters += stagePlan.totalDistanceMeters;
         transferCount += stagePlan.transferCount;
-        fareYuan += stagePlan.fareYuan;
         curClock = ((stageArriveSec % 86400) + 86400) % 86400;
       }
 
       if (failed || stages.length !== clean.length - 1) continue;
+
+      // Single continuous gate-entry billing across all stages:
+      // Bills integrated metro once by shortest entry->exit distance + official 4h overtime surcharge if exceeded!
+      const { fareYuan, fareParts } = calculateRouteFare(
+        this.net,
+        mergedLegs,
+        (fromId, toId) => this.getShortestIntegratedDistance(fromId, toId),
+        mergedSegments,
+      );
 
       const sig = stages
         .map((st) => {
@@ -1579,7 +1579,7 @@ export class RoutePlanner {
         totalDistanceMeters,
         transferCount,
         fareYuan,
-        fareParts: mergedFareParts,
+        fareParts,
         isWalkOnly: mergedLegs.length === 0 && mergedSegments.length > 0,
         segments: mergedSegments,
         legs: mergedLegs,
