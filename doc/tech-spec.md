@@ -198,7 +198,9 @@ time-map-of-BIRT-web/
 ├── AGENTS.md                  # 协作规范与架构红线
 ├── README.md                  # 项目介绍与快速上手
 ├── THIRD_PARTY_NOTICES.md     # 多协议与第三方资产版权声明
-├── doc/tech-spec.md           # 本文档（当前定型架构）
+├── doc/
+│   ├── tech-spec.md           # 本文档（当前定型架构）
+│   └── timetable-updates.md   # 路网开通与时刻表更新记录
 ├── crates/svg-to-webgl/       # Rust 离线矢量预三角化编译器 (BMG2.gz)
 ├── data/                      # 声明式配置 (lines.config.json / suburban.json / station-overrides.json)
 ├── scripts/                   # build-network / build-timetables / build-svg-layers / extract-brand-assets / sync-bst / lib/bjmini-pdf
