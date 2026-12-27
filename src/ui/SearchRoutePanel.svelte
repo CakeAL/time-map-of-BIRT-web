@@ -619,7 +619,7 @@
           {:else if plan.legs.some((l) => l.serviceStatus === 'not_started')}
             <span class="plan-sub meta-not-started">未到首班</span>
           {:else if !plan.isWalkOnly && plan.totalWaitSec >= 60}
-            <span class="plan-sub tabular-nums">候车 {Math.round(plan.totalWaitSec / 60)} 分</span>
+            <span class="plan-sub tabular-nums">另候车 {Math.round(plan.totalWaitSec / 60)} 分钟</span>
           {/if}
         </button>
       {/each}

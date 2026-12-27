@@ -994,8 +994,8 @@ export class WebGLMapRenderer {
     }
 
     const pulseAge = params.timeSec - this.pulseStartTime;
-    if (params.selectedStationId !== null && pulseAge < 3.6) {
-      // Run two M3 sonar pulse cycles (~3.6s) then settle back to 0% GPU idle sleep!
+    if (params.selectedStationId !== null) {
+      // Keep the M3 sonar pulse continuously animating while a station is selected (0% GPU idle once deselected)
       animating = true;
     }
 
