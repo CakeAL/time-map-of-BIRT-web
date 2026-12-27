@@ -78,7 +78,14 @@
       <div class="hero-left">
         <div class="title-row">
           <h4>{station.name}</h4>
-          <span class="kind-chip">{typeBadge(station.symbolType)}</span>
+          {#if station.symbolType === 'metro_near_railway' && station.nearRailwayName}
+            <span class="kind-chip">临近{station.nearRailwayName}</span>
+          {:else}
+            <span class="kind-chip">{typeBadge(station.symbolType)}</span>
+            {#if station.nearRailwayName}
+              <span class="kind-chip">临近{station.nearRailwayName}</span>
+            {/if}
+          {/if}
         </div>
         {#if station.enName}
           <div class="en-name">{station.enName}</div>

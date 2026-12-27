@@ -344,6 +344,7 @@
     M17: 'Line 17',
     M18: 'Line 18',
     M19: 'Line 19',
+    M22: 'Line 22 · Ping Gu',
     M24: 'Yi Zhuang Line',
     M25: 'Fang Shan Line',
     M25Y: 'Yan Fang Line',

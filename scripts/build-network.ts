@@ -6,6 +6,8 @@ import zlib from 'node:zlib';
 import JSON5 from 'json5';
 import {
   extractBjminiAi,
+  readAiOcgMap,
+  writePatchedOcgPdf,
   type PdfPoint,
   type PdfStationMarker,
   type PdfStrokePath,
@@ -58,25 +60,37 @@ const NAME_ALIASES: Record<string, string[]> = {
   '欢乐谷景区': ['欢乐谷景区', '欢乐谷'],
   '瑞合庄': ['瑞合庄', '瑞和庄'],
   '林萃桥': ['林萃桥', '林翠桥'],
-  '通州北关': ['通州北关', '北关'],
+  '运河商务区': ['运河商务区', '通州北关', '北关'],
   '通州西站': ['通州西站', '通州西'],
   '中仓站': ['中仓站', '中仓'],
   '衙门口东': ['衙门口东', '衙门口东站'],
 };
 
-const RAILWAY_ADJACENT_STATIONS = new Set([
-  '北京站',
-  '北京西站',
-  '北京南站',
-  '北京北站',
-  '西直门',
-  '清河站',
-  '丰台站',
-  '北京丰台站',
-  '北京朝阳',
-  '亦庄火车站',
-  '大兴机场',
-]);
+/** Metro stations adjacent to national railway stations -> displayed as "临近{name}" tag */
+const RAILWAY_ADJACENT_MAP: Record<string, string> = {
+  '北京站': '北京站',
+  '北京西站': '北京西站',
+  '北京南站': '北京南站',
+  '北京北站': '北京北站',
+  '西直门': '北京北站',
+  '清河站': '清河站',
+  '丰台站': '北京丰台站',
+  '北京丰台站': '北京丰台站',
+  '北京朝阳': '北京朝阳站',
+  '朝阳站': '北京朝阳站',
+  '亦庄火车站': '亦庄站',
+  '大兴机场': '大兴机场站',
+  '北运河东': '北京通州站',
+  '石门': '顺义站',
+};
+
+/** Explicit transfer duration overrides (minutes) matching source/BJMINI.ai & manual verification */
+const TRANSFER_MINUTE_OVERRIDES: Record<string, number> = {
+  '管庄|M1|M22': 10,
+  '管庄|M22|M1': 10,
+  '北运河东|M6|M22': 15,
+  '北运河东|M22|M6': 15,
+};
 
 function normalizeName(name: string): string {
   return name.replace(/\s+/g, '').replace(/（.*?）|\(.*?\)/g, '');
@@ -491,6 +505,7 @@ function main() {
       | 'metro_transfer'
       | 'metro_long_transfer'
       | 'suburban_station';
+    nearRailwayName?: string;
     lines: string[];
     label: {
       x: number;
@@ -640,7 +655,8 @@ function main() {
       : hit?.mk.kind === 'metro_transfer'
         ? 'metro_transfer'
         : 'metro_normal';
-    if (!spec.isSuburban && RAILWAY_ADJACENT_STATIONS.has(spec.name)) {
+    const nearRailwayName = !spec.isSuburban ? RAILWAY_ADJACENT_MAP[spec.name] : undefined;
+    if (nearRailwayName) {
       symbolType = 'metro_near_railway';
     }
 
@@ -651,6 +667,7 @@ function main() {
       x: mkX,
       y: mkY,
       symbolType,
+      ...(nearRailwayName ? { nearRailwayName } : {}),
       lines: [...spec.lines],
       label: {
         x: lblRef?.x ?? +(mkX + 8).toFixed(1),
@@ -712,42 +729,34 @@ function main() {
     }
   }
 
-  // Extract exact transfer & interval time badges directly from source/BJMINI.ai OCG 101 via pdftotext -bbox!
+  // Extract exact transfer & interval time badges directly from source/BJMINI.ai "快捷时间" layer via pdftotext -bbox!
   // This makes source/BJMINI.ai the single source of truth for ALL long-transfer, virtual-transfer,
   // AND adjacent-station interval minutes (e.g. 大兴机场↔大兴新城 = 14', 太平桥↔复兴门 = 15', 平安里 = 10', 荣昌东街 = 10'!)
   const aiOcg101Words: Array<{ x: number; y: number; text: string }> = [];
   const aiTransferBadges: Array<{ x: number; y: number; minutes: number }> = [];
   {
     const rawPdf = fs.readFileSync('source/BJMINI.ai');
-    const latin = rawPdf.toString('latin1');
-    const om = latin.match(/\/D<<\/OFF\[[^\]]*\]\/ON\[[^\]]*\]/);
-    if (om && om.index !== undefined) {
-      const ALL_OCGS = [92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108];
-      const off = ALL_OCGS.filter((i) => i !== 101).map((i) => `${i} 0 R`).join(' ');
-      let repl = `/D<</OFF[${off}]/ON[101 0 R]`;
-      if (repl.length < om[0].length) repl += ' '.repeat(om[0].length - repl.length);
-      const tmpPdf = path.join(os.tmpdir(), `birt_ocg101_${process.pid}.pdf`);
-      fs.writeFileSync(
-        tmpPdf,
-        Buffer.concat([rawPdf.subarray(0, om.index), Buffer.from(repl, 'latin1'), rawPdf.subarray(om.index + om[0].length)]),
-      );
-      try {
-        const bboxXml = execFileSync('pdftotext', ['-bbox', tmpPdf, '-'], { encoding: 'utf8' });
-        for (const wm of bboxXml.matchAll(/<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]+)<\/word>/g)) {
-          const text = wm[5].trim();
-          const x = (Number(wm[1]) + Number(wm[3])) * 0.5;
-          const y = (Number(wm[2]) + Number(wm[4])) * 0.5;
-          aiOcg101Words.push({ x, y, text });
-          if (/^\d{1,2}$/.test(text)) {
-            const val = Number(text);
-            if (val >= 5 && val <= 20) {
-              aiTransferBadges.push({ x, y, minutes: val });
-            }
+    const ocg = readAiOcgMap(rawPdf);
+    const timeBadgeOcgId = ocg.requireId('快捷时间');
+    const tmpPdf = path.join(os.tmpdir(), `birt_ocg_times_${process.pid}.pdf`);
+    writePatchedOcgPdf(rawPdf, ocg, [timeBadgeOcgId], tmpPdf);
+    try {
+      const bboxXml = execFileSync('pdftotext', ['-bbox', tmpPdf, '-'], { encoding: 'utf8' });
+      for (const wm of bboxXml.matchAll(/<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]+)<\/word>/g)) {
+        const text = wm[5].trim();
+        const x = (Number(wm[1]) + Number(wm[3])) * 0.5;
+        const y = (Number(wm[2]) + Number(wm[4])) * 0.5;
+        aiOcg101Words.push({ x, y, text });
+        if (/^\d{1,2}$/.test(text)) {
+          const val = Number(text);
+          if (val >= 5 && val <= 20) {
+            aiTransferBadges.push({ x, y, minutes: val });
           }
         }
-      } finally {
-        if (fs.existsSync(tmpPdf)) fs.unlinkSync(tmpPdf);
       }
+      console.log(`[network] Extracted ${aiOcg101Words.length} words from OCG "${'快捷时间'}" (#${timeBadgeOcgId})`);
+    } finally {
+      if (fs.existsSync(tmpPdf)) fs.unlinkSync(tmpPdf);
     }
   }
 
@@ -844,16 +853,36 @@ function main() {
           fromLine.startsWith('SR_') ||
           toLine.startsWith('SR_');
         const distM = r.distance ?? Math.round(r.minutes * 45);
+        const overrideMin = TRANSFER_MINUTE_OVERRIDES[`${stName}|${fromLine}|${toLine}`];
         // At 金安桥, elevated S1 (M26) transfers to BOTH underground M6 and M11 are 10-min long transfers per BJMINI.ai
         const isLongPair =
-          isOutOfStation ||
-          r.minutes >= 4 ||
-          distM >= 180 ||
-          (stName === '金安桥' && (fromLine === 'M26' || toLine === 'M26'));
-        // Align long/out-of-station transfers to the EXACT BJMINI.ai OCG 101 scalloped badge minutes (e.g. 平安里 10', 荣昌东街 10', 草桥 10', 大屯路东 10', 金安桥 10')!
-        const finalMin = isLongPair && hubBadge !== undefined ? hubBadge.minutes : r.minutes;
+          overrideMin !== undefined
+            ? overrideMin >= 4
+            : isOutOfStation ||
+              r.minutes >= 4 ||
+              distM >= 180 ||
+              (stName === '金安桥' && (fromLine === 'M26' || toLine === 'M26'));
+        // Align long/out-of-station transfers to explicit overrides or EXACT BJMINI.ai scalloped badge minutes
+        const finalMin =
+          overrideMin !== undefined
+            ? overrideMin
+            : isLongPair && hubBadge !== undefined
+              ? hubBadge.minutes
+              : r.minutes;
         const walkSec = Math.round(finalMin * 60);
         const isLong = isLongPair || finalMin >= 5;
+        let badgeHit = hubBadge;
+        if (overrideMin !== undefined && (!badgeHit || badgeHit.minutes !== overrideMin)) {
+          let bestD = 42;
+          for (const b of aiTransferBadges) {
+            if (b.minutes !== overrideMin) continue;
+            const d = Math.hypot(b.x - st.x, b.y - st.y);
+            if (d < bestD) {
+              bestD = d;
+              badgeHit = b;
+            }
+          }
+        }
         if (isLong) longTransferStationIds.add(st.id);
         transfers.push({
           stationId: st.id,
@@ -863,8 +892,8 @@ function main() {
           distanceM: distM,
           isLong,
           isVirtual: isOutOfStation,
-          ...(isLong && hubBadge
-            ? { badgeX: +hubBadge.x.toFixed(1), badgeY: +hubBadge.y.toFixed(1) }
+          ...(isLong && badgeHit
+            ? { badgeX: +badgeHit.x.toFixed(1), badgeY: +badgeHit.y.toFixed(1) }
             : {}),
         });
       }
@@ -1250,6 +1279,12 @@ function main() {
       let bestDist = Infinity;
       for (const e of edges) {
         const d = edgeDistToPt(e, w.x, w.y);
+        if (d > 22) continue;
+        const isSubOrAirE = e.lineCode.startsWith('SR_') || e.lineCode === 'M34' || e.lineCode === 'M35';
+        const maxDE = isSubOrAirE ? 22.0 : 5.0;
+        const minDE = e.lineCode.startsWith('SR_') ? 6.0 : 0.0;
+        const tolE = isSubOrAirE ? Math.max(4, Math.round(e.displayMin * 0.4)) : 1;
+        if (d < minDE || d > maxDE || Math.abs(val - e.displayMin) > tolE) continue;
         if (d < bestDist) {
           bestDist = d;
           bestEdge = e;
@@ -1275,14 +1310,9 @@ function main() {
         }
       }
 
-      const maxD = isSubOrAir ? 22.0 : 5.0;
-      const minD = bestEdge.lineCode.startsWith('SR_') ? 6.0 : 0.0;
-      const tol = isSubOrAir ? Math.max(4, Math.round(bestEdge.displayMin * 0.4)) : 1;
-      if (bestDist >= minD && bestDist <= maxD && Math.abs(val - bestEdge.displayMin) <= tol) {
-        const prev = bestMatchByEdge.get(bestEdge.id);
-        if (!prev || bestDist < prev.d) {
-          bestMatchByEdge.set(bestEdge.id, { d: bestDist, val, x: w.x, y: w.y });
-        }
+      const prev = bestMatchByEdge.get(bestEdge.id);
+      if (!prev || bestDist < prev.d) {
+        bestMatchByEdge.set(bestEdge.id, { d: bestDist, val, x: w.x, y: w.y });
       }
     }
 

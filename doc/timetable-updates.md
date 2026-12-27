@@ -6,11 +6,11 @@
 
 ## 2026-12-26 — 22 号线开通、6 号线运河商务区更名、14 号线红庙站开通与上游时刻表同步
 
-- **记录日期**：2026-12-26
-- **本地缓存同步状态**：已将上游 `main` 最新（`782734c`，2026-12-23 23:38 UTC）的 27 个变动 `.json5` 文件拉取至 `.cache/bst/`；当前工作区已编译产物 `public/data/*` 仍保持更新前版本（32 线 / 453 站），待完成编译器兼容性修复与上游 PR/Issue 合并后统一重编。
-- **上游跟进状态**：
-  - [PR #38](https://github.com/Mick235711/Beijing-Subway-Tools/pull/38)（OPEN，2026-12-26）：已提交完整 `data/beijing/line22.json5`（基于京投官网 20 站 76 张原图逐张人工核验）。
-  - [Issue #37](https://github.com/Mick235711/Beijing-Subway-Tools/issues/37)（OPEN，2026-12-26）：跟进 14 号线红庙站时刻表、6 号线更名及 `metadata.json5` / 路网距离联动更新。
+- **记录日期**：2026-12-26（**已于 2026-12-27 完成全量落地重编**）
+- **本地缓存与产物状态**：已将上游 `main` 最新（`2094b51`，含 `dc4ab98` 6号线改名、`2fc4969` 14号线红庙、`89ce6b3` 22号线初始时刻表及 `fare_rules.json5` / `metadata.json5`）同步至 `.cache/bst/`；已更新 `source/BJMINI.ai` 与 `source/北京地铁时间数据库.xlsx`，并完成全量重编：**33 条线路、470 座车站（0 插值）、559 条边（0 回退）、274 条换乘关系、0 折返异常**。
+- **上游状态**：
+  - `89ce6b3` / [PR #38](https://github.com/Mick235711/Beijing-Subway-Tools/pull/38)：已合入 `data/beijing/line22.json5`。
+  - `dc4ab98` / `2fc4969` / `b00e5ab`：已合入 6 号线 `运河商务区` 更名、14 号线 `红庙` 站新时刻表、新版实距图与最高票价 ¥12 规则。
 
 ---
 
@@ -61,16 +61,21 @@
 
 ---
 
-### 3. 本项目后续接入与重编清单（待实施）
+### 3. 本项目落地结果（2026-12-27 已完成）
 
-1. **编译器兼容性升级（[scripts/build-timetables.ts](../scripts/build-timetables.ts)）**
-   - 修复 `resolveLineTimetables` 中 `dirSource` 与 `resolveGroup` 对 `derive_from.name` 的强依赖，在省略 `name` 时默认回退当前方向/日历组；
-   - 补齐对上游新增 `real_start` 字段（及与 `skip_timetable` / `starts_with` 组合）的解析支持。
-2. **接入 22 号线（[data/lines.config.json](../data/lines.config.json)）**
-   - 新增 `M22` 线路配置（`bstFile: "line22.json5"`，对齐底图轨道色 `#BF719B` / `#FFE0EC`），并合入 `line22.json5` 与 `metadata.json5` 新增换乘关系（`红庙`、`管庄`、`运河商务区`、`北运河东`）。
-3. **同步 6 号线 `运河商务区` 更名**
-   - 更新 [data/station-overrides.json](../data/station-overrides.json)、[scripts/build-network.ts](../scripts/build-network.ts) 站名别名与 [tests/core.test.ts](../tests/core.test.ts) 断言，将 `通州北关` 统一更名为 `运河商务区`。
-4. **启用 14 号线 `红庙` 站**
-   - 待上游合入 `line14.json5` 红庙站数据后，将此前 `ba7d935` 为跨过未开通红庙站而做的「大望路—金台路双区间 4 分钟合并」逻辑拆回「大望路—红庙」与「红庙—金台路」两段独立区间，并接入 14↔22 换乘。
-5. **全量验证与产物更新**
-   - 重新运行 `pnpm build:network && pnpm build:timetables`，并通过 `pnpm check && pnpm test && pnpm build` 校验路网连通性、最高票价（¥12）、实时列车仿真与回归测试。
+1. **动态 OCG 图层解析（[scripts/lib/bjmini-pdf.ts](../scripts/lib/bjmini-pdf.ts)）**
+   - 新增 `readAiOcgMap` / `writePatchedOcgPdf`，在 `build-svg-layers.ts`、`build-network.ts`、`extract-brand-assets.ts` 中改为按中文图层名动态解析（新版 `BJMINI.ai` 的 OCG ID 整体由 `92–108` 顺移为 `91–107`）。
+2. **编译器兼容性升级（[scripts/build-timetables.ts](../scripts/build-timetables.ts)）**
+   - 兼容 `derive_from` 省略 `name` 字段与新增的 `real_start` 字段。
+3. **接入 22 号线（[data/lines.config.json](../data/lines.config.json)）**
+   - 新增 `M22`（`line22.json5`，原稿色 `#BF719B` / 暗黑 `#DF8FB9`），`LineBadge.svelte` 增加无矢量字形时的文字兜底渲染，`LineExplorerModal.svelte` 补充 `Line 22 · Ping Gu`。
+4. **同步 6 号线 `运河商务区` 更名、换乘时间与临近火车站标签**
+   - 更新 `data/station-overrides.json`、`scripts/build-network.ts` 别名（`运河商务区` 兼容 `通州北关`）。
+   - 按原稿与人工核验写入 `管庄`（M1↔M22）**10 分钟**、`北运河东`（M6↔M22）**15 分钟**长距离换乘并锚定徽章坐标。
+   - 新增 `StationInfo.nearRailwayName` 字段，`RAILWAY_ADJACENT_MAP` 补充 `北运河东 -> 北京通州站`、`石门 -> 顺义站`（并修复 `朝阳站 -> 北京朝阳站`）；`StationCard.svelte` 标签统一展示 `临近xx站`。
+5. **修复交叉线路抢占徽章与 14 号线 `红庙` 拆分**
+   - 修复 `SR_S6 通州西站–顺义站` 跨线经过 `M22 永顺–运河商务区` 徽章导致的漏锚定问题（OCG 徽章锚定提升至 **555/559**）。
+   - 14 号线已自动拆分为 `大望路—红庙`（2 min）与 `红庙—金台路`（2 min）两段独立区间，并接入 14↔22 换乘。
+6. **全量产物与回归验证**
+   - `map_base.bin.gz`: `381.2 KB` · `map_times.bin.gz`: `162.3 KB` · `network.json.gz`: `52.1 KB` · `timetable_weekday.bin.gz`: `53.3 KB`（11,441 趟） · `timetable_weekend.bin.gz`: `35.6 KB`（8,405 趟）。
+   - `pnpm check`、`pnpm test`（含燕山 ↔ 平谷 ¥12 最高票价、管庄/北运河东换乘、临近火车站标签、红庙拆边与永顺徽章回归）、`pnpm build` 全部通过。

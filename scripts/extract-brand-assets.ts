@@ -2,30 +2,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readAiOcgMap, writePatchedOcgPdf, type AiOcgInfo } from './lib/bjmini-pdf.ts';
 
-const ALL_OCGS = [92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108];
-
-function writePatchedOcgPdf(raw: Buffer, onIds: number[], outPdf: string): void {
-  const latin = raw.toString('latin1');
-  const m = latin.match(/\/D<<\/OFF\[[^\]]*\]\/ON\[[^\]]*\]/);
-  if (!m || m.index === undefined) throw new Error('Missing /OCProperties in BJMINI.ai');
-  const offIds = ALL_OCGS.filter((i) => !onIds.includes(i));
-  let repl = `/D<</OFF[${offIds.map((i) => `${i} 0 R`).join(' ')}]/ON[${onIds.map((i) => `${i} 0 R`).join(' ')}]`;
-  if (repl.length < m[0].length) repl += ' '.repeat(m[0].length - repl.length);
-  fs.writeFileSync(
-    outPdf,
-    Buffer.concat([
-      raw.subarray(0, m.index),
-      Buffer.from(repl, 'latin1'),
-      raw.subarray(m.index + m[0].length),
-    ]),
-  );
-}
-
-function extractOcgSvg(raw: Buffer, onIds: number[], tmpDir: string, name: string): { pdfPath: string; svg: string } {
+function extractOcgSvg(raw: Buffer, ocg: AiOcgInfo, onIds: number[], tmpDir: string, name: string): { pdfPath: string; svg: string } {
   const pdfPath = path.join(tmpDir, `${name}.pdf`);
   const svgPath = path.join(tmpDir, `${name}.svg`);
-  writePatchedOcgPdf(raw, onIds, pdfPath);
+  writePatchedOcgPdf(raw, ocg, onIds, pdfPath);
   execFileSync('pdftocairo', ['-svg', pdfPath, svgPath], { stdio: 'pipe' });
   return { pdfPath, svg: fs.readFileSync(svgPath, 'utf8') };
 }
@@ -48,9 +30,15 @@ function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'birt-brand-'));
   fs.mkdirSync('public/assets', { recursive: true });
 
+  const ocg = readAiOcgMap(raw);
+  const badgeOcgId = ocg.requireId('徽章');
+  const legendOcgId = ocg.requireId('图例');
+  const compassOcgId = ocg.requireId('指北针');
+  console.log(`[brand] Resolved OCG IDs — 徽章: ${badgeOcgId}, 图例: ${legendOcgId}, 指北针: ${compassOcgId}`);
+
   try {
-    // 1. Authentic BIRT Scalloped Monogram Emblem (MC15 = OCG 107) -> public/favicon.svg
-    const { svg: mc15 } = extractOcgSvg(raw, [107], tmpDir, 'mc15');
+    // 1. Authentic BIRT Scalloped Monogram Emblem -> public/favicon.svg
+    const { svg: mc15 } = extractOcgSvg(raw, ocg, [badgeOcgId], tmpDir, 'mc15');
     const paths = [...mc15.matchAll(/<path[^>]*d="([^"]+)"[^>]*>/g)].map((m) => ({
       full: m[0],
       d: m[1],
@@ -72,8 +60,8 @@ function main() {
     fs.writeFileSync('public/favicon.svg', faviconSvg, 'utf8');
     console.log(`[brand] public/favicon.svg (${faviconSvg.length} B)`);
 
-    // 2. Extract MC0 (OCG 93): "北京" Calligraphy + Authentic Light/Dark Lattice Textures + Pure-Vector Legend & Notice Icons
-    const { svg: mc0 } = extractOcgSvg(raw, [93], tmpDir, 'mc0');
+    // 2. Extract MC0 (图例): "北京" Calligraphy + Authentic Light/Dark Lattice Textures + Pure-Vector Legend & Notice Icons
+    const { svg: mc0 } = extractOcgSvg(raw, ocg, [legendOcgId], tmpDir, 'mc0');
 
     // 2a. "北京" calligraphy strokes
     const bjStrokes: string[] = [];
@@ -412,10 +400,10 @@ for idx, vx, vy, vw, vh in boxes:
       console.log(`[brand] ${outPath} (${miniSvg.length} B, ${localPaths.length} paths)`);
     }
 
-    // 3. Authentic Compass Rose (OCG 108 = 指北针) -> transparent high-res WebP
+    // 3. Authentic Compass Rose (指北针) -> transparent high-res WebP
     const compassPdf = path.join(tmpDir, 'mc16_compass.pdf');
     const compassPngPrefix = path.join(tmpDir, 'compass_rgba');
-    writePatchedOcgPdf(raw, [108], compassPdf);
+    writePatchedOcgPdf(raw, ocg, [compassOcgId], compassPdf);
     execFileSync(
       'pdftocairo',
       [

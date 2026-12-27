@@ -18,6 +18,7 @@
   { "code": "M17", "bstFile": "line17.json5", "name": "17号线", "shortName": "17", "aiColor": "#009B9B", "darkColor": "#22C2C2", "style": "metro" },
   { "code": "M18", "bstFile": "line18.json5", "name": "18号线", "shortName": "18", "aiColor": "#6157A9", "darkColor": "#8A80D4", "style": "metro" },
   { "code": "M19", "bstFile": "line19.json5", "name": "19号线", "shortName": "19", "aiColor": "#9A52A8", "darkColor": "#BD75CC", "style": "metro" },
+  { "code": "M22", "bstFile": "line22.json5", "name": "22号线", "shortName": "22", "aiColor": "#BF719B", "darkColor": "#DF8FB9", "style": "metro" },
   { "code": "M24", "bstFile": "yizhuang-line.json5", "name": "亦庄线", "shortName": "亦庄", "aiColor": "#BF2659", "darkColor": "#E24A7D", "style": "metro" },
   { "code": "M25", "bstFile": "fangshan-line.json5", "name": "房山线", "shortName": "房山", "aiColor": "#DD7727", "darkColor": "#F29346", "style": "metro" },
   { "code": "M25Y", "bstFile": "yanfang-line.json5", "name": "燕房线", "shortName": "燕房", "aiColor": "#DD7727", "darkColor": "#F29346", "style": "metro" },

@@ -120,6 +120,17 @@
     {#if spec.kind === 'num1' || spec.kind === 'num2' || spec.kind === 'named'}
       {#if spec.glyphPath}
         <path d={spec.glyphPath} fill={inkColor} />
+      {:else}
+        <text
+          x="24"
+          y="24.5"
+          fill={inkColor}
+          font-family="'Barlow Semi Condensed', sans-serif"
+          font-size={spec.kind === 'num1' ? '28' : spec.kind === 'num2' ? '24' : '15'}
+          font-weight="700"
+          text-anchor="middle"
+          dominant-baseline="central"
+        >{line.shortName}</text>
       {/if}
     {:else if spec.kind === 'airport'}
       <path d={AI_AIRPORT_PLANE_PATH} fill={inkColor} />

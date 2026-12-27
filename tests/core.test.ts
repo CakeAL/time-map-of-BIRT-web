@@ -32,7 +32,7 @@ describe('Beijing Rail Time Map core invariants', () => {
   const { byPairKey } = buildEdgeRuntimeGeoms(net);
 
   it('loads complete procedural network geometry with distances and transfers', () => {
-    expect(net.lines.length).toBe(32);
+    expect(net.lines.length).toBe(33);
     expect(net.stations.length).toBeGreaterThan(440);
     expect(net.edges.length).toBeGreaterThan(520);
     expect(net.transfers.length).toBeGreaterThan(150);
@@ -197,9 +197,39 @@ describe('Beijing Rail Time Map core invariants', () => {
   });
 
   it('aligns Tongzhou Beiguan, straight Caoqiao M19 track, S2 without Huangtudian, and 12306 suburban train numbers', () => {
-    // 通州北关 positioned directly on 运河商务区 transfer marker
-    const tzb = net.stations.find((s) => s.name === '通州北关')!;
-    expect(Math.hypot(tzb.x - 1931.87, tzb.y - 1176.0)).toBeLessThan(0.5);
+    // 运河商务区 (renamed from 通州北关) positioned directly on transfer marker & serves M6/M22
+    expect(net.stations.some((s) => s.name === '通州北关')).toBe(false);
+    const yhs = net.stations.find((s) => s.name === '运河商务区')!;
+    expect(Math.hypot(yhs.x - 1931.87, yhs.y - 1176.0)).toBeLessThan(0.5);
+    expect(yhs.lines).toEqual(expect.arrayContaining(['M6', 'M22']));
+
+    // Line 22 (Pinggu Line): 20 stations, 管庄 10-min transfer, 北运河东 15-min transfer + 临近北京通州站, 石门 临近顺义站
+    expect(net.stations.filter((s) => s.lines.includes('M22')).length).toBe(20);
+    const guanzhuang = net.stations.find((s) => s.name === '管庄')!;
+    const gzXfer = net.transfers.find(
+      (t) => t.stationId === guanzhuang.id && t.fromLine === 'M1' && t.toLine === 'M22',
+    );
+    expect(gzXfer?.walkSec).toBe(600);
+    expect(gzXfer?.isLong).toBe(true);
+    const byhd = net.stations.find((s) => s.name === '北运河东')!;
+    const byhdXfer = net.transfers.find(
+      (t) => t.stationId === byhd.id && t.fromLine === 'M6' && t.toLine === 'M22',
+    );
+    expect(byhdXfer?.walkSec).toBe(900);
+    expect(byhdXfer?.isLong).toBe(true);
+    expect(byhd.nearRailwayName).toBe('北京通州站');
+    const shimen = net.stations.find((s) => s.name === '石门')!;
+    expect(shimen.symbolType).toBe('metro_near_railway');
+    expect(shimen.nearRailwayName).toBe('顺义站');
+    const yongshun = net.stations.find((s) => s.name === '永顺')!;
+    const ysYhEdge = net.edges.find(
+      (e) =>
+        e.lineCode === 'M22' &&
+        ((e.fromStationId === yongshun.id && e.toStationId === yhs.id) ||
+          (e.fromStationId === yhs.id && e.toStationId === yongshun.id)),
+    )!;
+    expect(ysYhEdge.displayMin).toBe(2);
+    expect(ysYhEdge.badgeX).toBeDefined();
 
     // M19 草桥-新发地 stays strictly vertical without bending into transfer center
     const cq = net.stations.find((s) => s.name === '草桥')!;
@@ -576,14 +606,29 @@ describe('Beijing Rail Time Map core invariants', () => {
     // Regression: M14 大望路 <-> 金台路 spans unopened 红庙 with two 2-min OCG 101 badges (2 + 2 = 4 min)
     const dawanglu = net.stations.find((s) => s.name === '大望路')!;
     const jintailu = net.stations.find((s) => s.name === '金台路')!;
-    const dwlJtlEdge = net.edges.find(
+    // Line 14 红庙 station is now open: split into independent 大望路-红庙 & 红庙-金台路 edges (2 min each) & M14↔M22 transfer
+    const hongmiao = net.stations.find((s) => s.name === '红庙')!;
+    expect(hongmiao.lines).toEqual(expect.arrayContaining(['M14', 'M22']));
+    const dwlHmEdge = net.edges.find(
       (e) =>
         e.lineCode === 'M14' &&
-        ((e.fromStationId === dawanglu.id && e.toStationId === jintailu.id) ||
-          (e.fromStationId === jintailu.id && e.toStationId === dawanglu.id)),
+        ((e.fromStationId === dawanglu.id && e.toStationId === hongmiao.id) ||
+          (e.fromStationId === hongmiao.id && e.toStationId === dawanglu.id)),
     )!;
-    expect(dwlJtlEdge.displayMin).toBe(4);
-    expect(dwlJtlEdge.extraBadges?.length).toBe(1);
+    const hmJtlEdge = net.edges.find(
+      (e) =>
+        e.lineCode === 'M14' &&
+        ((e.fromStationId === hongmiao.id && e.toStationId === jintailu.id) ||
+          (e.fromStationId === jintailu.id && e.toStationId === hongmiao.id)),
+    )!;
+    expect(dwlHmEdge.displayMin).toBe(2);
+    expect(hmJtlEdge.displayMin).toBe(2);
+
+    // Network max integrated fare increases to ¥12 with Line 22 (燕山 <-> 平谷 > 132 km)
+    const yanshan = net.stations.find((s) => s.name === '燕山')!;
+    const pinggu = net.stations.find((s) => s.name === '平谷')!;
+    const longPlans = planner.planRoutes(yanshan.id, pinggu.id, weekdayTt, 8 * 3600);
+    expect(longPlans[0].fareYuan).toBe(12);
 
     // Regression: unique "时间最短" tag & exact per-stop timetable arrival alignment on matched regular/loop legs
     const morningLoopPlans = planner.planRoutes(xizhimen.id, dongzhimen.id, weekdayTt, 9 * 3600);

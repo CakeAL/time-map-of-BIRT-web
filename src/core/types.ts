@@ -29,6 +29,8 @@ export interface StationInfo {
   x: number;
   y: number;
   symbolType: StationSymbolType;
+  /** Adjacent national railway station name (e.g. 北京通州站, 顺义站, 北京北站) */
+  nearRailwayName?: string;
   lines: string[];
   label: {
     x: number;

@@ -32,6 +32,7 @@ interface BstRouteSpec {
   skip?: string[];
   skip_timetable?: boolean;
   stopping_times?: Record<string, number>;
+  real_start?: string;
   real_end?: string;
 }
 
@@ -58,7 +59,7 @@ interface BstFilter {
 
 interface BstDeriveRef {
   station?: string;
-  name: string;
+  name?: string;
   offset?: number;
   exclude?: string[];
 }
@@ -102,6 +103,7 @@ interface ParsedRoute {
   stations: string[];
   startsWith?: string;
   endsWith?: string;
+  realStart?: string;
   realEnd?: string;
   skipStations: Set<string>;
   skipTimetable: boolean;
@@ -195,6 +197,7 @@ function parseTrainRoute(
     stations,
     startsWith: spec.starts_with,
     endsWith: spec.ends_with,
+    realStart: spec.real_start,
     realEnd: spec.real_end,
     skipStations: new Set(spec.skip ?? []),
     skipTimetable: Boolean(spec.skip_timetable),
@@ -373,7 +376,8 @@ function resolveLineTimetables(
     const stObj = specs[st];
     if (!stObj) return [];
     const sRef = refOf(stObj);
-    const inherited = sRef ? stationDirs(sRef.name) : [];
+    const sTarget = sRef?.name ?? sRef?.station;
+    const inherited = sTarget ? stationDirs(sTarget) : [];
     const own = Object.keys(stObj).filter((k) => k !== 'derive_from');
     return [...new Set([...inherited, ...own])];
   };
@@ -382,15 +386,16 @@ function resolveLineTimetables(
     const stObj = specs[st];
     if (!stObj) return null;
     const sRef = refOf(stObj);
-    if (sRef && stationDirs(sRef.name).includes(dir)) {
-      return { st: sRef.name, dir, offset: sRef.offset ?? 0, exclude: new Set(sRef.exclude ?? []) };
+    const sTarget = sRef?.name ?? sRef?.station;
+    if (sRef && sTarget && stationDirs(sTarget).includes(dir)) {
+      return { st: sTarget, dir, offset: sRef.offset ?? 0, exclude: new Set(sRef.exclude ?? []) };
     }
     const dObj = stObj[dir];
     const dRef = refOf(dObj);
     if (dRef) {
       return {
         st: dRef.station ?? st,
-        dir: dRef.name,
+        dir: dRef.name ?? dir,
         offset: dRef.offset ?? 0,
         exclude: new Set(dRef.exclude ?? []),
       };
@@ -437,7 +442,7 @@ function resolveLineTimetables(
       inheritedFrom = {
         st: ownRef.station ?? st,
         dir,
-        group: ownRef.name,
+        group: ownRef.name ?? group,
         offset: ownRef.offset ?? 0,
         exclude: new Set(ownRef.exclude ?? []),
       };

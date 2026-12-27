@@ -2,33 +2,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readAiOcgMap, writePatchedOcgPdf } from './lib/bjmini-pdf.ts';
 
-const ALL_OCGS = [92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108];
-// Pure-vector core map layers (excludes bottom banner 93, white bg 94, static grid 95)
-// OCG 101 = interval times & long-transfer badges; OCG 105 = express-train duration annotations (21, 28, 00...)
-const BASE_ON = [96, 97, 98, 99, 100, 102, 103, 104];
-const TIMES_ON = [101, 105];
-
-function patchPdfOcg(raw: Buffer, onIds: number[], outPdf: string): void {
-  const latin = raw.toString('latin1');
-  const m = latin.match(/\/D<<\/OFF\[[^\]]*\]\/ON\[[^\]]*\]/);
-  if (!m || m.index === undefined) {
-    throw new Error('Could not locate /OCProperties /D /OFF /ON in source/BJMINI.ai');
-  }
-  const offIds = ALL_OCGS.filter((id) => !onIds.includes(id));
-  const offStr = offIds.map((id) => `${id} 0 R`).join(' ');
-  const onStr = onIds.map((id) => `${id} 0 R`).join(' ');
-  let repl = `/D<</OFF[${offStr}]/ON[${onStr}]`;
-  if (repl.length < m[0].length) {
-    repl += ' '.repeat(m[0].length - repl.length);
-  }
-  const patched = Buffer.concat([
-    raw.subarray(0, m.index),
-    Buffer.from(repl, 'latin1'),
-    raw.subarray(m.index + m[0].length),
-  ]);
-  fs.writeFileSync(outPdf, patched);
-}
+// Pure-vector core map layers resolved dynamically by layer name (survives Illustrator OCG renumbering)
+const BASE_LAYER_NAMES = ['线路图标', '小物件', '线路', '市郊系统站点', '虚拟换乘', '地铁系统站点', '出入口', '站名'];
+const TIMES_LAYER_NAMES = ['快捷时间', '特殊小巧思'];
 
 function cleanRawSvgForUsvg(svgRaw: string): string {
   let s = svgRaw;
@@ -167,6 +145,11 @@ function main() {
   }
   const tolArg = [process.env.BMG_TOLERANCE ?? '0.01'];
 
+  const ocg = readAiOcgMap(raw);
+  const BASE_ON = BASE_LAYER_NAMES.map((name) => ocg.requireId(name));
+  const TIMES_ON = TIMES_LAYER_NAMES.map((name) => ocg.requireId(name));
+  console.log(`[svg-layers] Resolved OCG IDs — base: [${BASE_ON.join(', ')}], times: [${TIMES_ON.join(', ')}]`);
+
   const jobs: Array<{ name: string; on: number[]; out: string }> = [
     { name: 'base', on: BASE_ON, out: 'public/data/map_base.bin.gz' },
     { name: 'times', on: TIMES_ON, out: 'public/data/map_times.bin.gz' },
@@ -177,7 +160,7 @@ function main() {
       const pdfPath = path.join(tmpDir, `${job.name}.pdf`);
       const rawSvgPath = path.join(tmpDir, `${job.name}.svg`);
       const cleanSvgPath = path.join(tmpDir, `${job.name}_clean.svg`);
-      patchPdfOcg(raw, job.on, pdfPath);
+      writePatchedOcgPdf(raw, ocg, job.on, pdfPath);
       execFileSync('pdftocairo', ['-svg', pdfPath, rawSvgPath], { stdio: 'pipe' });
       const cleanSvg = cleanRawSvgForUsvg(fs.readFileSync(rawSvgPath, 'utf8'));
       fs.writeFileSync(cleanSvgPath, cleanSvg, 'utf8');

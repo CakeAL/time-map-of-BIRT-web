@@ -104,6 +104,97 @@ function tokenizePdf(chunk: string): string[] {
   return chunk.match(re) ?? [];
 }
 
+export interface AiOcgInfo {
+  allIds: number[];
+  byName: Map<string, number>;
+  requireId: (name: string) => number;
+}
+
+function decodePdfLiteralBytes(raw: string): Buffer {
+  const bytes: number[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '\\' && i + 1 < raw.length) {
+      const n = raw[++i];
+      if (n === 'n') bytes.push(10);
+      else if (n === 'r') bytes.push(13);
+      else if (n === 't') bytes.push(9);
+      else if (n === 'b') bytes.push(8);
+      else if (n === 'f') bytes.push(12);
+      else if (n >= '0' && n <= '7') {
+        let oct = n;
+        while (oct.length < 3 && i + 1 < raw.length && raw[i + 1] >= '0' && raw[i + 1] <= '7') {
+          oct += raw[++i];
+        }
+        bytes.push(parseInt(oct, 8));
+      } else {
+        bytes.push(raw.charCodeAt(i));
+      }
+    } else {
+      bytes.push(raw.charCodeAt(i));
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+/**
+ * Dynamically read Optional Content Group (OCG) layer IDs by Chinese/ASCII layer name
+ * so Illustrator renumbering OCG object IDs on re-export never breaks build scripts.
+ */
+export function readAiOcgMap(raw: Buffer): AiOcgInfo {
+  const latin = raw.toString('latin1');
+  const byName = new Map<string, number>();
+  const allIds: number[] = [];
+  const re = /(\d+)\s+0\s+obj\s*<<\/Intent\s+\d+\s+0\s+R\/Name\(([\s\S]*?)\)\/Type\/OCG/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(latin)) !== null) {
+    const id = Number(m[1]);
+    const b = decodePdfLiteralBytes(m[2]);
+    let name: string;
+    if (b.length >= 2 && b[0] === 0xfe && b[1] === 0xff) {
+      let s = '';
+      for (let i = 2; i + 1 < b.length; i += 2) {
+        s += String.fromCharCode((b[i] << 8) | b[i + 1]);
+      }
+      name = s;
+    } else {
+      name = b.toString('utf8');
+    }
+    allIds.push(id);
+    byName.set(name, id);
+  }
+  allIds.sort((a, b) => a - b);
+  return {
+    allIds,
+    byName,
+    requireId(name: string): number {
+      const id = byName.get(name);
+      if (id === undefined) {
+        throw new Error(
+          `Missing OCG layer "${name}" in source/BJMINI.ai (found: ${[...byName.keys()].join(', ')})`,
+        );
+      }
+      return id;
+    },
+  };
+}
+
+export function writePatchedOcgPdf(raw: Buffer, ocg: AiOcgInfo, onIds: number[], outPdf: string): void {
+  const latin = raw.toString('latin1');
+  const m = latin.match(/\/D<<\/OFF\[[^\]]*\]\/ON\[[^\]]*\]/);
+  if (!m || m.index === undefined) {
+    throw new Error('Could not locate /OCProperties /D /OFF /ON in source/BJMINI.ai');
+  }
+  const offIds = ocg.allIds.filter((id) => !onIds.includes(id));
+  let repl = `/D<</OFF[${offIds.map((id) => `${id} 0 R`).join(' ')}]/ON[${onIds.map((id) => `${id} 0 R`).join(' ')}]`;
+  if (repl.length < m[0].length) {
+    repl += ' '.repeat(m[0].length - repl.length);
+  }
+  fs.writeFileSync(
+    outPdf,
+    Buffer.concat([raw.subarray(0, m.index), Buffer.from(repl, 'latin1'), raw.subarray(m.index + m[0].length)]),
+  );
+}
+
 export function extractBjminiAi(filePath: string): ExtractedAiMap {
   const buf = fs.readFileSync(filePath);
   const text = buf.toString('latin1');
