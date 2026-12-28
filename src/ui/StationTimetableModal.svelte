@@ -9,7 +9,7 @@
   import { formatClockHM } from './formatters';
   import Icon from './Icon.svelte';
   import LineBadge from './LineBadge.svelte';
-  import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
+  import { buildM3StyleVars, contrastOnHex, hexToRgba } from './theme/m3Dynamic';
   import { m3Backdrop, m3EmphasizedAccel, m3Modal } from './transitions';
 
   interface Props {
@@ -95,13 +95,18 @@
         }
       }
 
-      const displayLabel = isLoop
-        ? nextStationName
-          ? `${rawDir} · 开往 ${nextStationName}方向`
-          : rawDir
-        : termName
-          ? `开往 ${termName}方向`
-          : rawDir;
+      // Capital Airport Express (M34) is compiled as a single balloon loop ending back at 北新桥,
+      // so outbound departures (北新桥/东直门/三元桥 → T3/T2) must be labeled "开往 首都机场方向".
+      const isM34Outbound = selectedLineCode === 'M34' && rawDir.includes('出城');
+      const displayLabel = isM34Outbound
+        ? '开往 首都机场方向'
+        : isLoop
+          ? nextStationName
+            ? `${rawDir} · 开往 ${nextStationName}方向`
+            : rawDir
+          : termName
+            ? `开往 ${termName}方向`
+            : rawDir;
       out.push({ rawDir, displayLabel, mainTerminusName: termName, nextStationName });
     }
     return out;
@@ -318,7 +323,12 @@
       out:m3Modal={{ duration: 190, y: 10, startScale: 0.96, easing: m3EmphasizedAccel, reverse: true }}
     >
       <!-- Dynamic Large Line-Color M3 Hero Header (smoothly re-themes when switching lines!) -->
-      <div class="tt-hero" style:background={heroColor} style:color={heroFg}>
+      <div
+        class="tt-hero"
+        style:background={heroColor}
+        style:color={heroFg}
+        style:--hero-btn-bg={hexToRgba(heroFg, 0.16)}
+      >
         <div class="hero-main">
           {#if activeLine}
             <LineBadge line={activeLine} size={46} darkMode={appState.darkMode} onHero />
@@ -442,6 +452,8 @@
                 </span>
               {:else if nextDep.isLoop}
                 <span class="status-pill full">全程环行</span>
+              {:else if selectedLineCode === 'M34' && selectedDir.includes('出城')}
+                <span class="status-pill full">全程 · 经3号/2号航站楼终到 {activeDirTab?.mainTerminusName || '北新桥'}</span>
               {:else if activeDirTab?.mainTerminusName}
                 <span class="status-pill full">全程 · 终到 {activeDirTab.mainTerminusName}</span>
               {/if}
@@ -565,6 +577,7 @@
     inset: 0;
     z-index: 62;
     background: rgba(6, 12, 30, 0.56);
+    -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
     display: grid;
     place-items: center;
@@ -622,7 +635,7 @@
     height: 36px;
     border-radius: 999px;
     border: 0;
-    background: color-mix(in srgb, currentColor 16%, transparent);
+    background: var(--hero-btn-bg);
     color: inherit;
     display: inline-flex;
     align-items: center;
@@ -1103,6 +1116,7 @@
     }
 
     .tt-modal {
+      max-height: 92vh;
       max-height: min(92dvh, 92vh);
       border-radius: 24px;
     }

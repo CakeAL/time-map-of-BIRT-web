@@ -16,7 +16,13 @@
   import { formatDistanceKm } from './formatters';
   import Icon from './Icon.svelte';
   import LineBadge from './LineBadge.svelte';
-  import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
+  import {
+    buildM3Palette,
+    buildM3StyleVars,
+    contrastOnHex,
+    hexToRgba,
+    mixHex,
+  } from './theme/m3Dynamic';
   import {
     type ContainerSourceRect,
     m3Backdrop,
@@ -94,7 +100,11 @@
   );
   const activeFg = $derived(contrastOnHex(activeColor));
   const gridM3Style = $derived(buildM3StyleVars('#0B173B', appState.darkMode));
+  const gridPalette = $derived(buildM3Palette('#0B173B', appState.darkMode));
   const m3Style = $derived(buildM3StyleVars(activeLine?.color ?? '#0B173B', appState.darkMode));
+  const detailQfFill = $derived(
+    mixHex(activeColor, appState.darkMode ? 26 : 18, appState.darkMode ? '#131b2e' : '#ffffff'),
+  );
 
   interface SchematicNode {
     station: StationInfo;
@@ -307,6 +317,33 @@
     return contrastOnHex(lineBg(l));
   }
 
+  function lineTileStyle(l: LineInfo): string {
+    const hex = lineBg(l);
+    const p = gridPalette;
+    if (appState.darkMode) {
+      return [
+        `--tile-hex:${hex}`,
+        `--tile-light-hex:${l.color}`,
+        `--tile-ink:${mixHex(hex, 34, '#f1f5ff')}`,
+        `--tile-border:${mixHex(hex, 26, p.outlineVariant)}`,
+        `--tile-bg:${mixHex(hex, 10, p.surfaceHigh)}`,
+        `--tile-bg-hover:${mixHex(hex, 18, p.surfaceHighest)}`,
+        `--tile-border-hover:${mixHex(hex, 56, p.outlineVariant)}`,
+        `--tile-shadow-hover:0 8px 22px rgba(2, 6, 18, 0.42)`,
+      ].join(';');
+    }
+    return [
+      `--tile-hex:${hex}`,
+      `--tile-light-hex:${l.color}`,
+      `--tile-ink:${mixHex(l.color, 62, '#181c24')}`,
+      `--tile-border:${mixHex(hex, 20, p.outlineVariant)}`,
+      `--tile-bg:${mixHex(hex, 6, p.surfaceLow)}`,
+      `--tile-bg-hover:${mixHex(hex, 13, p.surfaceLow)}`,
+      `--tile-border-hover:${mixHex(hex, 48, p.outlineVariant)}`,
+      `--tile-shadow-hover:0 6px 18px ${hexToRgba(mixHex(hex, 42, '#081028'), 0.22)}`,
+    ].join(';');
+  }
+
   // Official Beijing Rail internal/suburban numbering displayed in parentheses on non-numeric lines
   const LINE_CODE_HINT: Record<string, string> = {
     M24: '24号线',
@@ -406,7 +443,7 @@
             <button
               class="line-tile"
               data-line-code={line.code}
-              style={`--tile-hex:${lineBg(line)};--tile-light-hex:${line.color}`}
+              style={lineTileStyle(line)}
               onclick={(e) => openLine(line.code, e.currentTarget)}
             >
               <div class="tile-badge-wrap">
@@ -436,7 +473,7 @@
             <button
               class="line-tile sub-tile"
               data-line-code={line.code}
-              style={`--tile-hex:${lineBg(line)};--tile-light-hex:${line.color}`}
+              style={lineTileStyle(line)}
               onclick={(e) => openLine(line.code, e.currentTarget)}
             >
               <div class="tile-badge-wrap">
@@ -476,7 +513,7 @@
       <!-- VIEW 2: Compact M3 Container Transform card expanding directly out of the clicked line card -->
       <div
         class="lx-modal lx-detail-modal"
-        style={`${m3Style};--line-hex:${activeColor}`}
+        style={`${m3Style};--line-hex:${activeColor};--qf-fill:${detailQfFill}`}
         role="dialog"
         aria-modal="true"
         aria-label={`${activeLine.name} 区间用时`}
@@ -711,6 +748,7 @@
     inset: 0;
     z-index: 62;
     background: rgba(5, 11, 28, 0.56);
+    -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
     display: grid;
     place-items: center;
@@ -720,7 +758,6 @@
   .lx-modal {
     grid-area: 1 / 1;
     position: relative;
-    --qf-fill: color-mix(in srgb, var(--line-hex) 18%, #ffffff);
     --sym-bg: #ffffff;
     --sym-halo: #ffffff;
     --sym-ink: #0c1324;
@@ -762,7 +799,6 @@
   }
 
   :global(:root[data-theme='dark']) .lx-modal {
-    --qf-fill: color-mix(in srgb, var(--line-hex) 26%, #131b2e);
     --sym-bg: #0d1321;
     --sym-halo: #0d1321;
     --sym-ink: #f1f5ff;
@@ -885,14 +921,13 @@
   }
 
   .line-tile {
-    --tile-ink: color-mix(in srgb, var(--tile-light-hex) 62%, #181c24);
     display: flex;
     align-items: center;
     gap: 11px;
     padding: 10px 12px;
     border-radius: 20px;
-    border: 1px solid color-mix(in srgb, var(--tile-hex) 20%, var(--md-outline-variant));
-    background: color-mix(in srgb, var(--tile-hex) 6%, var(--md-surface-low));
+    border: 1px solid var(--tile-border);
+    background: var(--tile-bg);
     color: var(--md-on-surface);
     cursor: pointer;
     text-align: left;
@@ -905,29 +940,20 @@
   }
 
   :global(:root[data-theme='dark']) .line-tile {
-    --tile-ink: color-mix(in srgb, var(--tile-hex) 34%, #f1f5ff);
-    background: color-mix(in srgb, var(--tile-hex) 10%, var(--md-surface-high));
-    border-color: color-mix(in srgb, var(--tile-hex) 26%, var(--md-outline-variant));
     box-shadow: 0 2px 6px rgba(2, 6, 18, 0.24);
   }
 
   .line-tile:hover {
     transform: translateY(-2px);
-    background: color-mix(in srgb, var(--tile-hex) 13%, var(--md-surface-low));
-    border-color: color-mix(in srgb, var(--tile-hex) 48%, var(--md-outline-variant));
-    box-shadow: 0 6px 18px color-mix(in srgb, var(--tile-hex) 16%, rgba(8, 16, 40, 0.14));
+    background: var(--tile-bg-hover);
+    border-color: var(--tile-border-hover);
+    box-shadow: var(--tile-shadow-hover);
   }
 
   .line-tile:active {
     transform: scale(0.965);
     border-radius: 14px;
     transition-duration: 90ms;
-  }
-
-  :global(:root[data-theme='dark']) .line-tile:hover {
-    background: color-mix(in srgb, var(--tile-hex) 18%, var(--md-surface-highest));
-    border-color: color-mix(in srgb, var(--tile-hex) 56%, var(--md-outline-variant));
-    box-shadow: 0 8px 22px rgba(2, 6, 18, 0.42);
   }
 
   .line-tile:hover .tile-badge-wrap {
@@ -1404,6 +1430,7 @@
     }
 
     .lx-modal {
+      max-height: 90vh;
       max-height: min(90dvh, 90vh);
       border-radius: 24px;
     }

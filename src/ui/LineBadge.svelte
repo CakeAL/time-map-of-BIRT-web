@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { LineInfo } from '../core/types';
   import { AI_LINE_GLYPH_PATHS } from './aiLineLogos';
+  import { mixHex } from './theme/m3Dynamic';
   import {
     AI_AIRPORT_PLANE_PATH,
     AI_LINE_BADGE_VIEWBOX,
@@ -61,19 +62,19 @@
   const sealFill = $derived.by(() => {
     if (spec.kind === 'suburban') {
       return useDarkPalette
-        ? `color-mix(in srgb, ${line.color} 82%, #181c28)`
-        : `color-mix(in srgb, ${line.color} 78%, #0d1018)`;
+        ? mixHex(line.color, 82, '#181c28')
+        : mixHex(line.color, 78, '#0d1018');
     }
     return useDarkPalette
-      ? `color-mix(in srgb, ${accentHex} 26%, #1b2234)`
-      : `color-mix(in srgb, ${accentHex} 22%, #ffffff)`;
+      ? mixHex(accentHex, 26, '#1b2234')
+      : mixHex(accentHex, 22, '#ffffff');
   });
 
   const sealStroke = $derived.by(() => {
     if (spec.kind === 'num1' || spec.kind === 'num2') {
       return useDarkPalette
-        ? `color-mix(in srgb, ${accentHex} 84%, #ffffff)`
-        : `color-mix(in srgb, ${accentHex} 74%, #ffffff)`;
+        ? mixHex(accentHex, 84, '#ffffff')
+        : mixHex(accentHex, 74, '#ffffff');
     }
     if (spec.kind === 'suburban') {
       if (onHero) return 'rgba(255, 255, 255, 0.56)';
@@ -94,11 +95,11 @@
     if (spec.kind === 'suburban') {
       return useDarkPalette
         ? '#ffffff'
-        : `color-mix(in srgb, ${line.color} 10%, #ffffff)`;
+        : mixHex(line.color, 10, '#ffffff');
     }
     return useDarkPalette
-      ? `color-mix(in srgb, ${accentHex} 24%, #ffffff)`
-      : `color-mix(in srgb, ${accentHex} 46%, #14171f)`;
+      ? mixHex(accentHex, 24, '#ffffff')
+      : mixHex(accentHex, 46, '#14171f');
   });
 </script>
 

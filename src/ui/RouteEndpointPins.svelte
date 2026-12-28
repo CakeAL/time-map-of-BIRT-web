@@ -232,6 +232,8 @@
   .pin-anchor.origin {
     --pin-bg: #059669;
     --pin-fg: #ffffff;
+    --pin-fg-32: rgba(255, 255, 255, 0.32);
+    --pin-fg-20: rgba(255, 255, 255, 0.2);
     --pin-rim: #ffffff;
     --pin-shadow: rgba(5, 150, 105, 0.34);
     --pin-ring: rgba(16, 185, 129, 0.56);
@@ -240,6 +242,8 @@
   .pin-anchor.waypoint {
     --pin-bg: #d97706;
     --pin-fg: #ffffff;
+    --pin-fg-32: rgba(255, 255, 255, 0.32);
+    --pin-fg-20: rgba(255, 255, 255, 0.2);
     --pin-rim: #ffffff;
     --pin-shadow: rgba(217, 119, 6, 0.34);
     --pin-ring: rgba(245, 158, 11, 0.52);
@@ -248,6 +252,8 @@
   .pin-anchor.dest {
     --pin-bg: #e11d48;
     --pin-fg: #ffffff;
+    --pin-fg-32: rgba(255, 255, 255, 0.32);
+    --pin-fg-20: rgba(255, 255, 255, 0.2);
     --pin-rim: #ffffff;
     --pin-shadow: rgba(225, 29, 72, 0.34);
     --pin-ring: rgba(244, 63, 94, 0.56);
@@ -256,6 +262,8 @@
   :global(:root[data-theme='dark']) .pin-anchor.origin {
     --pin-bg: #34d399;
     --pin-fg: #022c22;
+    --pin-fg-32: rgba(2, 44, 34, 0.32);
+    --pin-fg-20: rgba(2, 44, 34, 0.2);
     --pin-rim: #0d1424;
     --pin-shadow: rgba(0, 0, 0, 0.55);
     --pin-ring: rgba(52, 211, 153, 0.65);
@@ -264,6 +272,8 @@
   :global(:root[data-theme='dark']) .pin-anchor.waypoint {
     --pin-bg: #fbbf24;
     --pin-fg: #451a03;
+    --pin-fg-32: rgba(69, 26, 3, 0.32);
+    --pin-fg-20: rgba(69, 26, 3, 0.2);
     --pin-rim: #0d1424;
     --pin-shadow: rgba(0, 0, 0, 0.55);
     --pin-ring: rgba(251, 191, 36, 0.65);
@@ -272,6 +282,8 @@
   :global(:root[data-theme='dark']) .pin-anchor.dest {
     --pin-bg: #fb7185;
     --pin-fg: #4c0519;
+    --pin-fg-32: rgba(76, 5, 25, 0.32);
+    --pin-fg-20: rgba(76, 5, 25, 0.2);
     --pin-rim: #0d1424;
     --pin-shadow: rgba(0, 0, 0, 0.55);
     --pin-ring: rgba(251, 113, 133, 0.65);
@@ -334,14 +346,14 @@
 
   .pin-glyph-dot.end {
     background: currentColor;
-    box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 32%, transparent);
+    box-shadow: 0 0 0 2px var(--pin-fg-32);
   }
 
   .pin-wp-num {
     width: 14px;
     height: 14px;
     border-radius: 999px;
-    background: color-mix(in srgb, currentColor 20%, transparent);
+    background: var(--pin-fg-20);
     display: inline-flex;
     align-items: center;
     justify-content: center;

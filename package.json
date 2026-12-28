@@ -19,7 +19,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@material/material-color-utilities": "^0.4.0"
+    "@material/material-color-utilities": "^0.4.0",
+    "fflate": "^0.8.4"
   },
   "devDependencies": {
     "@sveltejs/ts-content-mapper": "^0.2.2",

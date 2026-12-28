@@ -231,6 +231,7 @@
     inset: 0;
     z-index: 60;
     background: rgba(5, 11, 28, 0.62);
+    -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
     display: grid;
     place-items: center;
@@ -628,6 +629,7 @@
     }
 
     .legend-dialog {
+      max-height: 90vh;
       max-height: min(90dvh, 90vh);
       border-radius: 22px;
     }

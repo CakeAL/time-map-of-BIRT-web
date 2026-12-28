@@ -149,6 +149,7 @@
     z-index: 44;
     width: 316px;
     max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 120px);
     max-height: calc(100dvh - 120px);
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -422,6 +423,7 @@
       right: 12px;
       width: auto;
       bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+      max-height: calc(100vh - 156px - env(safe-area-inset-bottom, 0px));
       max-height: calc(100dvh - 156px - env(safe-area-inset-bottom, 0px));
     }
   }

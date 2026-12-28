@@ -110,13 +110,30 @@ async function writeRecord(key: string, rec: CachedRecord): Promise<void> {
   });
 }
 
-async function maybeGunzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
+let gunzipFallbackPromise: Promise<typeof import('fflate').gunzipSync> | null = null;
+
+async function getGunzipFallback(): Promise<typeof import('fflate').gunzipSync> {
+  if (!gunzipFallbackPromise) {
+    gunzipFallbackPromise = import('fflate').then((mod) => mod.gunzipSync);
+  }
+  return gunzipFallbackPromise;
+}
+
+export async function maybeGunzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
   const head = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
-  if (head[0] === 0x1f && head[1] === 0x8b && typeof DecompressionStream !== 'undefined') {
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return buf;
+
+  if (typeof DecompressionStream !== 'undefined') {
     const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
     return await new Response(stream).arrayBuffer();
   }
-  return buf;
+
+  // Fallback for iOS/Safari < 16.4 (all iOS browsers share system WebKit) lacking DecompressionStream
+  const gunzipSync = await getGunzipFallback();
+  const out = gunzipSync(new Uint8Array(buf));
+  return out.byteOffset === 0 && out.byteLength === out.buffer.byteLength
+    ? (out.buffer as ArrayBuffer)
+    : out.slice().buffer;
 }
 
 function buffersEqual(a: ArrayBuffer, b: ArrayBuffer): boolean {

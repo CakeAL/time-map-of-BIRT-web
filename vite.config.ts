@@ -5,7 +5,7 @@ export default defineConfig({
   base: './',
   plugins: [svelte()],
   build: {
-    target: 'es2022',
+    target: ['es2020', 'safari15'],
     sourcemap: false,
     minify: 'oxc',
   },

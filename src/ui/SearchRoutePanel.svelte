@@ -23,7 +23,7 @@
   } from './aiSymbols';
   import { formatClockHM, formatDistanceKm, formatDurationMin } from './formatters';
   import Icon from './Icon.svelte';
-  import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
+  import { buildM3StyleVars, contrastOnHex, mixHex } from './theme/m3Dynamic';
 
   interface Props {
     net: NetworkData;
@@ -788,6 +788,11 @@
                   <div
                     class={['ai-stops-list', { suburban: item.leg.lineCode.startsWith('SR_') }]}
                     style:--line-hex={item.lineColor}
+                    style:--qf-fill={mixHex(
+                      item.lineColor,
+                      appState.darkMode ? 26 : 18,
+                      appState.darkMode ? '#131b2e' : '#ffffff',
+                    )}
                   >
                     {#each item.leg.stops as step, si (step.stationId)}
                       {#if si > 0}
@@ -1074,8 +1079,8 @@
     gap: 2px;
     padding: 7px 11px;
     border-radius: 13px;
-    background: color-mix(in srgb, var(--md-primary) 12%, var(--md-surface-low));
-    border: 1px solid color-mix(in srgb, var(--md-primary) 24%, transparent);
+    background: var(--md-primary-soft-bg);
+    border: 1px solid var(--md-primary-soft-border);
   }
 
   .stage-title {
@@ -1366,8 +1371,8 @@
   }
 
   .route-train-filter.on {
-    background: color-mix(in srgb, var(--md-primary-container) 55%, var(--md-surface-low));
-    border-color: color-mix(in srgb, var(--md-primary) 42%, var(--md-outline-variant));
+    background: var(--md-primary-active-bg);
+    border-color: var(--md-primary-active-border);
   }
 
   .rtf-left {
@@ -1746,16 +1751,11 @@
   }
 
   .ai-stops-list {
-    --qf-fill: color-mix(in srgb, var(--line-hex) 18%, #ffffff);
     margin-top: 4px;
     padding: 8px 6px 4px;
     border-top: 1px dashed var(--md-outline-variant);
     display: flex;
     flex-direction: column;
-  }
-
-  :global(:root[data-theme='dark']) .ai-stops-list {
-    --qf-fill: color-mix(in srgb, var(--line-hex) 26%, #131b2e);
   }
 
   .ai-stop-row {
@@ -1950,6 +1950,7 @@
       bottom: calc(72px + env(safe-area-inset-bottom, 0px));
       width: 100%;
       height: var(--sheet-h, 68vh);
+      max-height: 82vh;
       max-height: min(82dvh, 82vh);
       padding: 6px 12px 12px;
       gap: 6px;

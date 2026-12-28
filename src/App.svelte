@@ -1148,6 +1148,7 @@
     color: #eef3ff;
     border: 1px solid rgba(173, 198, 255, 0.28);
     box-shadow: 0 10px 28px rgba(5, 10, 30, 0.32);
+    -webkit-backdrop-filter: blur(14px);
     backdrop-filter: blur(14px);
     font-size: 12.5px;
     font-weight: 600;
@@ -1214,6 +1215,7 @@
       gap: 8px;
       text-align: left;
       box-shadow: 0 6px 20px rgba(8, 16, 40, 0.15);
+      -webkit-backdrop-filter: blur(14px);
       backdrop-filter: blur(14px);
       cursor: pointer;
     }

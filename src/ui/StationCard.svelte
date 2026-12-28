@@ -2,7 +2,7 @@
   import { appState } from '../core/layerStore.svelte';
   import type { LineInfo, StationInfo } from '../core/types';
   import Icon from './Icon.svelte';
-  import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
+  import { buildM3StyleVars, contrastOnHex, hexToRgba } from './theme/m3Dynamic';
   import { m3EmphasizedAccel, m3Sheet } from './transitions';
 
   interface Props {
@@ -74,7 +74,13 @@
     in:m3Sheet={{ duration: 260, y: -12, startScale: 0.94 }}
     out:m3Sheet={{ duration: 170, y: -8, startScale: 0.96, easing: m3EmphasizedAccel, reverse: true }}
   >
-    <div class="card-hero" style:background={heroBg} style:color={heroFg}>
+    <div
+      class="card-hero"
+      style:background={heroBg}
+      style:color={heroFg}
+      style:--hero-chip-bg={hexToRgba(heroFg, 0.18)}
+      style:--hero-btn-bg={hexToRgba(heroFg, 0.16)}
+    >
       <div class="hero-left">
         <div class="title-row">
           <h4>{station.name}</h4>
@@ -189,7 +195,7 @@
     font-weight: 600;
     padding: 2px 8px;
     border-radius: 999px;
-    background: color-mix(in srgb, currentColor 18%, transparent);
+    background: var(--hero-chip-bg);
     color: inherit;
   }
 
@@ -204,7 +210,7 @@
     height: 30px;
     border-radius: 999px;
     border: 0;
-    background: color-mix(in srgb, currentColor 16%, transparent);
+    background: var(--hero-btn-bg);
     color: inherit;
     display: inline-flex;
     align-items: center;

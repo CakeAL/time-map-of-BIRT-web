@@ -11,7 +11,13 @@
   } from './aiSymbols';
   import { formatClockHM } from './formatters';
   import Icon from './Icon.svelte';
-  import { buildM3StyleVars, contrastOnHex } from './theme/m3Dynamic';
+  import {
+    buildM3Palette,
+    buildM3StyleVars,
+    contrastOnHex,
+    hexToRgba,
+    mixHex,
+  } from './theme/m3Dynamic';
 
   interface Props {
     info: ActiveTrainInfo;
@@ -33,7 +39,14 @@
   );
   const lineFg = $derived(contrastOnHex(lineColor));
   const isSuburban = $derived(info.lineCode.startsWith('SR_'));
-  const m3Style = $derived(buildM3StyleVars(line?.color ?? '#0B173B', appState.darkMode));
+  const seedColor = $derived(line?.color ?? '#0B173B');
+  const m3Style = $derived(buildM3StyleVars(seedColor, appState.darkMode));
+  const m3Palette = $derived(buildM3Palette(seedColor, appState.darkMode));
+  const pillQfFill = $derived(
+    mixHex(lineColor, appState.darkMode ? 26 : 18, appState.darkMode ? '#141d31' : '#ffffff'),
+  );
+  const pillBorder = $derived(mixHex(lineColor, 42, m3Palette.outlineVariant));
+  const pillRing = $derived(hexToRgba(lineColor, 0.28));
 
   const remainMin = $derived(Math.max(0, Math.round((info.etaTerminusSec - clockSec) / 60)));
 
@@ -68,7 +81,7 @@
 
 <div
   class={['tracker-pill', { expanded }]}
-  style={`${m3Style};--line-hex:${lineColor}`}
+  style={`${m3Style};--line-hex:${lineColor};--qf-fill:${pillQfFill};--pill-border:${pillBorder};--pill-ring:${pillRing}`}
   role="region"
   aria-label="正在追踪的实时列车"
 >
@@ -239,7 +252,6 @@
 
 <style>
   .tracker-pill {
-    --qf-fill: color-mix(in srgb, var(--line-hex) 18%, #ffffff);
     position: fixed;
     top: 14px;
     left: 50%;
@@ -252,10 +264,11 @@
     gap: 8px;
     padding: 10px 14px 10px;
     border-radius: 24px;
-    background: color-mix(in srgb, var(--md-surface-container) 94%, transparent);
+    background: var(--md-surface-container-94);
     color: var(--md-on-surface);
-    border: 1.5px solid color-mix(in srgb, var(--line-hex) 42%, var(--md-outline-variant));
+    border: 1.5px solid var(--pill-border);
     box-shadow: 0 14px 36px rgba(6, 13, 38, 0.24);
+    -webkit-backdrop-filter: blur(16px);
     backdrop-filter: blur(16px);
     animation: hudDrop 240ms var(--m3-easing-emphasized-decel);
     transition: width 260ms var(--m3-easing-emphasized-decel);
@@ -263,10 +276,6 @@
 
   .tracker-pill.expanded {
     width: min(860px, calc(100vw - 40px));
-  }
-
-  :global(:root[data-theme='dark']) .tracker-pill {
-    --qf-fill: color-mix(in srgb, var(--line-hex) 26%, #141d31);
   }
 
   @keyframes hudDrop {
@@ -487,7 +496,7 @@
 
   .axis-stop.next .stop-ring {
     transform: scale(1.25);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--line-hex) 28%, transparent);
+    box-shadow: 0 0 0 3px var(--pill-ring);
   }
 
   .stop-time {
